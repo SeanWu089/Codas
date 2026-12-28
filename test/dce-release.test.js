@@ -27,3 +27,17 @@ test('Windows Workspace Lite build, installer and published artifact share one v
   assert.ok(workflow.includes('test/tpn-queue.test.js'));
   assert.ok(workflow.includes("$manifest.version -ne '"+version+"'"));
 });
+
+test('the pinned Router supplies its own list tool while the current client keeps canonical discovery',async()=>{
+  const {addRouterTools}=await import('../src/mcp-device-tools.js');
+  const advertised=addRouterTools({result:{tools:[]}}).result.tools;
+  assert.deepEqual(advertised.map(t=>t.name),['codas_list_devices']);
+  const check=await readFile('scripts/windows/agent-ci/router-contract.mjs','utf8');
+  assert.ok(check.includes("path.join(source,'src/mcp-device-tools.js')"));
+  assert.ok(check.includes('addRouterTools({result:{tools:[]}})'));
+  assert.ok(check.includes("await call(deviceList,{})"));
+  assert.doesNotMatch(check,/call\('codas(?:sol)?_list_devices'/);
+  assert.ok(check.includes("assert.equal(localToolCalls,0,"));
+  const workflow=await readFile('.github/workflows/windows-dce-workspace-tools.yml','utf8');
+  assert.ok(workflow.includes('clients/windows/runtime/test/dce-native-storage.test.mjs'));
+});

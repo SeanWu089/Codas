@@ -18,6 +18,14 @@ const source=process.env.CODAS_ROUTER_TEST_SOURCE;
 assert.ok(source&&path.isAbsolute(source),'Pinned Router checkout required');
 const {createRouterRuntime}=await import(pathToFileURL(path.join(source,'src/runtime.js')).href);
 const {createRouterServer}=await import(pathToFileURL(path.join(source,'src/server.js')).href);
+// Use the pinned Router's own advertised metadata tool. A different
+// generation may register a different name. Never probe by retrying an
+// unknown tool, which would forward it to the loopback backend.
+const {addRouterTools}=await import(pathToFileURL(path.join(source,'src/mcp-device-tools.js')).href);
+const advertised=addRouterTools({result:{tools:[]}}).result.tools;
+assert.equal(advertised.length,1);
+const deviceList=advertised[0].name;
+assert.match(deviceList,/^codas(?:sol)?_list_devices$/);
 const root=await mkdtemp(path.join(await realpath(os.tmpdir()),'codas-router-contract-'));
 const workspace=path.join(root,'remote workspace'), localRoot=path.join(root,'local workspace');
 await mkdir(workspace);await mkdir(localRoot);
@@ -117,7 +125,7 @@ try{
   assert.equal(coreDevice?.platform,process.platform);
   assert.ok(['desktop','laptop','phone','tablet','unknown'].includes(coreDevice?.formFactor));
   console.log('CHECK authenticated Core display metadata');
-  const listing=await call('codas_list_devices',{});
+  const listing=await call(deviceList,{});
   assert.ok(listing.devices.some(x=>x.id===deviceId&&x.status==='online'));
   await call('open_workspace',{path:workspace},{expectedError:'AMBIGUOUS_DEVICE'});
   await call('open_workspace',{path:workspace,device_id:oldDeviceId},{expectedError:'DEVICE_OFFLINE'});
