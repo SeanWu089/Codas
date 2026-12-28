@@ -116,6 +116,7 @@ test('explicit fixed-drive paths and multiple roots, no system or UNC expansion'
 test('DCE router metadata admits only exact zero-argument local status and device calls',()=>{
   const call=(name,args={})=>({jsonrpc:'2.0',method:'tools/call',params:{name,arguments:args}});
   assert.equal(isDceLocalMetadata(call('codas_dce_status')),true);
-  assert.equal(isDceLocalMetadata(call('codassol_list_devices')),true);
-  for(const payload of [call('exec_command'),call('read'),call('codas_dce_status',{extra:true}),call('codassol_list_devices',[]),call('codas_dce_status',null),{...call('codas_dce_status'),jsonrpc:'1.0'}])assert.equal(isDceLocalMetadata(payload),false);
+  assert.equal(isDceLocalMetadata(call('codas_list_devices')),true);
+  assert.equal(isDceLocalMetadata(call('codas_list_devices',{extra:true})),false);
+  for(const payload of [call('exec_command'),call('read'),call('codas_dce_status',{extra:true}),call('codas_list_devices',[]),call('codas_dce_status',null),{...call('codas_dce_status'),jsonrpc:'1.0'}])assert.equal(isDceLocalMetadata(payload),false);
 });

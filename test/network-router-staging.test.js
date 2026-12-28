@@ -14,6 +14,12 @@ test('Windows preview stages standalone Router from same source and no private s
   const hashes=await stageNetworkRouter(dest);
   assert.ok(hashes['onboarding-controller.js']);
   assert.ok(hashes['network-identity.js']);
+  assert.ok(hashes['ingress/cloudflare-witness-core.js']);
+  assert.ok(hashes['ingress/local-refresh-authority.js']);
+  for (const [file, factory] of [['dce-election.js','createDceElectionState'],['dce-oauth-service.js','createDceOAuthService']]) {
+    const module = await import(pathToFileURL(path.join(dest,'src',file)).href);
+    assert.equal(typeof module[factory],'function');
+  }
   assert.ok(hashes['dce-desktop-candidate.js']);
   assert.ok(hashes['dce-production-profile.js']);
   assert.ok(hashes['dce-production-issuer.js']);

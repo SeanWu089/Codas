@@ -8,6 +8,12 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 
+#if defined(CODAS_DCE_STANDALONE)
+#define CODAS_TRAY_NAME L"Codas DCE"
+#else
+#define CODAS_TRAY_NAME L"Codas"
+#endif
+
 namespace {
 constexpr UINT kTrayCallback = WM_APP + 0x51;
 constexpr UINT kExitApproved = WM_APP + 0x53;
@@ -102,7 +108,7 @@ bool FlutterWindow::InstallTray() {
   data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   data.uCallbackMessage = kTrayCallback;
   data.hIcon = tray_icon_;
-  wcscpy_s(data.szTip, L"Codas");
+  wcscpy_s(data.szTip, CODAS_TRAY_NAME);
   if (!Shell_NotifyIconW(NIM_ADD, &data)) return false;
   tray_hwnd_ = hwnd;
   tray_added_ = true;
@@ -133,11 +139,11 @@ void FlutterWindow::UpdateTray() {
   if (!tray_added_ || !tray_hwnd_) return;
   auto data = TrayData(tray_hwnd_);
   data.uFlags = NIF_TIP | NIF_SHOWTIP;
-  const wchar_t* tip = pending_ ? L"Codas - task confirmation required"
-      : attention_ ? L"Codas - connection needs attention"
-      : connected_ ? L"Codas - connected, access enabled"
-      : enabled_ ? L"Codas - access enabled, connecting"
-      : L"Codas - access disabled";
+  const wchar_t* tip = pending_ ? CODAS_TRAY_NAME L" - task confirmation required"
+      : attention_ ? CODAS_TRAY_NAME L" - connection needs attention"
+      : connected_ ? CODAS_TRAY_NAME L" - connected, access enabled"
+      : enabled_ ? CODAS_TRAY_NAME L" - access enabled, connecting"
+      : CODAS_TRAY_NAME L" - access disabled";
   wcscpy_s(data.szTip, tip);
   if (!Shell_NotifyIconW(NIM_MODIFY, &data)) {
     // A lost tray must not leave a hidden, inaccessible application.
@@ -229,6 +235,18 @@ bool FlutterWindow::OnCreate() {
         if (call.method_name() == "exitApproved") {
           if (!channel_ready_ || enabled_ || pending_) {
             result->Error("STOP_NOT_VERIFIED", "Access must be stopped before exit");
+            return;
+          }
+          exit_approved_ = true;
+          result->Success();
+          PostMessageW(GetHandle(), kExitApproved, 0, 0);
+          return;
+        }
+        // Explicit user choice to detach only the renderer. The independently
+        // hosted worker remains responsible for consent and task admission.
+        if (call.method_name() == "rendererExitApproved") {
+          if (!channel_ready_ || !enabled_ || !connected_ || pending_ || attention_) {
+            result->Error("RENDERER_EXIT_UNAVAILABLE", "A confirmed connected runtime is required");
             return;
           }
           exit_approved_ = true;

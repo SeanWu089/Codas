@@ -15,7 +15,7 @@ export function desktopCandidateMode(profile) {
 export function isDceLocalMetadata(payload) {
   if(payload?.jsonrpc!=='2.0'||payload.method!=='tools/call'||!payload.params||Array.isArray(payload.params))return false;
   const {name,arguments:args={}}=payload.params;
-  return ['codas_dce_status','codassol_list_devices'].includes(name)&&args!==null&&typeof args==='object'&&!Array.isArray(args)&&Object.keys(args).length===0&&Object.keys(payload.params).every(k=>['name','arguments'].includes(k));
+  return ['codas_dce_status','codas_list_devices'].includes(name)&&args!==null&&typeof args==='object'&&!Array.isArray(args)&&Object.keys(args).length===0&&Object.keys(payload.params).every(k=>['name','arguments'].includes(k));
 }
 
 // A local user must explicitly select each drive or folder; no implicit grant.

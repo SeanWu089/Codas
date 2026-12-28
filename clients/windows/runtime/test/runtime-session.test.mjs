@@ -44,3 +44,24 @@ test('early stopped state is not a verified process exit; shutdown error fails c
   await eventually(()=>events.some(e=>e.type==='runtimeHostExited'));
   assert.equal(events.find(e=>e.type==='runtimeHostExited').verified,false);
 });
+
+test('runtime layout refuses absent or cross-channel package metadata',async t=>{
+  const {mkdtemp,copyFile,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {pathToFileURL}=await import('node:url');
+  const dir=await mkdtemp(join(tmpdir(),'codas-dual-layout-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const modulePath=join(dir,'runtime-session.mjs');
+  await copyFile(new URL('../runtime-session.mjs',import.meta.url),modulePath);
+  const {runtimeLayout}=await import(pathToFileURL(modulePath).href);
+  await assert.rejects(runtimeLayout(),{code:'ENOENT'});
+  const save=(dceStandalone,backendPort)=>writeFile(join(dir,'release-manifest.json'),JSON.stringify({dceStandalone,backendPort}));
+  for(const [channel,port] of [[true,29676],[false,29776],[undefined,29676]]){
+    await save(channel,port);
+    await assert.rejects(runtimeLayout(),/RUNTIME_LAYOUT_MISMATCH/);
+  }
+  await save(false,29676);const agent=await runtimeLayout();
+  await save(true,29776);const dce=await runtimeLayout();
+  for(const key of ['port','folder','stateFolder'])assert.notEqual(agent[key],dce[key]);
+});

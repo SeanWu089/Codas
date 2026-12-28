@@ -117,7 +117,7 @@ try{
   assert.equal(coreDevice?.platform,process.platform);
   assert.ok(['desktop','laptop','phone','tablet','unknown'].includes(coreDevice?.formFactor));
   console.log('CHECK authenticated Core display metadata');
-  const listing=await call('codassol_list_devices',{});
+  const listing=await call('codas_list_devices',{});
   assert.ok(listing.devices.some(x=>x.id===deviceId&&x.status==='online'));
   await call('open_workspace',{path:workspace},{expectedError:'AMBIGUOUS_DEVICE'});
   await call('open_workspace',{path:workspace,device_id:oldDeviceId},{expectedError:'DEVICE_OFFLINE'});

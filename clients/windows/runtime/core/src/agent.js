@@ -194,7 +194,7 @@ export async function runAgent({
     if (stopSignal() || completedJobs.has(job.id) || isExpiredAgentJob(job)) {
       // The Router has already rejected the caller's request, so there is
       // nothing to acknowledge. Never run a late file mutation or command.
-      process.stderr.write("CodasSol Agent discarded expired job before execution\n");
+      process.stderr.write("Codas Agent discarded expired job before execution\n");
       return;
     }
     completedJobs.add(job.id);
@@ -243,7 +243,7 @@ export async function runAgent({
     connectionFailures = 0;
   };
   const logError = (error) => process.stderr.write(
-    `CodasSol Agent connection error: ${error instanceof Error ? error.message : String(error)}\n`
+    `Codas Agent connection error: ${error instanceof Error ? error.message : String(error)}\n`
   );
   // 60-second HTTP heartbeats would cost 43,200 requests per 30-day month
   // PER device. Keep one-way SSE framing cheap and positively confirm
@@ -362,7 +362,7 @@ export async function runAgent({
 
 function usage() {
   return [
-    "CodasSol Agent",
+    "Codas Agent",
     "",
     "Enroll:",
     "  node src/agent.js enroll --router <url> --pairing-token <token> [--device-id <id>] [--label <label>] [--roots <root1|root2>]",
@@ -387,7 +387,7 @@ if (isMain) {
       roots: splitRoots(options.roots),
       devspaceBaseUrl: options["devspace-url"] || "http://127.0.0.1:7676"
     });
-    console.log("CodasSol Agent enrolled. Pairing token was not stored.");
+    console.log("Codas Agent enrolled. Pairing token was not stored.");
   } else if (command === "run") {
     await runAgent();
   } else {

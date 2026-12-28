@@ -34,7 +34,7 @@ export class DevSpaceLocalOAuth {
     baseUrl = "http://127.0.0.1:7676",
     oauthState = {},
     saveOAuthState = async () => {},
-    ownerTokenPath = process.env.CODASSOL_DEVSPACE_AUTH_FILE || path.join(os.homedir(), ".devspace", "auth.json"),
+    ownerTokenPath = process.env.CODAS_DEVSPACE_AUTH_FILE || process.env.CODASSOL_DEVSPACE_AUTH_FILE || path.join(os.homedir(), ".devspace", "auth.json"),
     fetchFn = fetch
   } = {}) {
     this.baseUrl = new URL(baseUrl);
@@ -122,7 +122,7 @@ export class DevSpaceLocalOAuth {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          client_name: "CodasSol Agent",
+          client_name: "Codas Agent",
           redirect_uris: [redirectUri],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],

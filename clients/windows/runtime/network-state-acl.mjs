@@ -2,7 +2,8 @@
 // icacls performs the grant only on a newly created empty directory;
 // standard read-only Get-Acl/Get-Item cmdlets inspect the actual descriptor.
 // Existing directories and files are never silently repaired.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import {randomUUID} from "node:crypto";
 import { promisify } from "node:util";
 import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -59,21 +60,92 @@ export function verifyNativeDescriptor(value, sid, {root=false,elevatedAdministr
 }
 const nativeDescriptor = "$raw=[Security.AccessControl.RawSecurityDescriptor]::new((Get-Acl -LiteralPath $p).GetSecurityDescriptorBinaryForm(),0); $desc=[PSCustomObject]@{owner=$raw.Owner.Value;control=[int]$raw.ControlFlags;aces=@($raw.DiscretionaryAcl | ForEach-Object { [PSCustomObject]@{kind=$_.GetType().Name;callback=$_.IsCallback;qualifier=[int]$_.AceQualifier;sid=$_.SecurityIdentifier.Value;flags=[int]$_.AceFlags;mask=$_.AccessMask} })}";
 
+// One short-lived, read-only inspector per DCE desktop session. The paths
+// and the entire program are fixed at process creation. Stdin accepts only
+// a correlation ID. Neither a command nor a path can be supplied over IPC.
+// Each request executes Get-Item and Get-Acl again, including both sides of
+// command preparation. A different file list always starts a new process.
+function batchInspector(program,env,query){
+  const script="$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "+
+    "while($null -ne ($requestId=[Console]::In.ReadLine())){ "+
+    "if($requestId -cnotmatch '^[0-9a-f-]{36}$'){exit 2}; "+
+    "try{ "+query+"; [Console]::Out.WriteLine($requestId+' '+$line); [Console]::Out.Flush() }catch{exit 3} }";
+  let current=null,queued=0,tail=Promise.resolve();
+  function terminate(slot){
+    if(!slot||slot.dead)return;
+    slot.dead=true;
+    if(current===slot)current=null;
+    clearTimeout(slot.idle);
+    const op=slot.op;slot.op=null;
+    if(op){clearTimeout(op.timer);op.fail(Error('PRIVATE_STATE_ACL_REQUIRED'));}
+    slot.proc.stdin.destroy();
+    if(slot.proc.exitCode===null)slot.proc.kill();
+  }
+  function open(items){
+    const proc=spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+      env:{...env,CODAS_ACL_BATCH:items},windowsHide:true,shell:false,stdio:['pipe','pipe','ignore']
+    });
+    const slot={items,proc,dead:false,idle:null,op:null};
+    const fail=()=>terminate(slot);
+    proc.once('error',fail);
+    proc.once('exit',fail);
+    proc.stdin.on('error',fail);
+    proc.stdout.on('error',fail);
+    proc.stdout.once('end',fail);
+    proc.stdout.on('data',chunk=>{
+      const op=slot.op;
+      if(!op||slot.dead||op.size+chunk.length>65536)return fail();
+      op.parts.push(chunk);op.size+=chunk.length;
+      if(!chunk.includes(10))return;
+      const line=Buffer.concat(op.parts).toString('utf8');
+      if(!line.endsWith('\n')||line.indexOf('\n')!==line.length-1||
+         !line.startsWith(op.id+' '))return fail();
+      let value;
+      try{value=JSON.parse(line.slice(op.id.length+1));}catch{return fail();}
+      slot.op=null;clearTimeout(op.timer);
+      slot.idle=setTimeout(fail,25000);slot.idle.unref();
+      op.resolve(value);
+    });
+    // Keep the parent alive for an in-flight request only. EOF also ends
+    // the inspector when the native worker exits without a graceful stop.
+    proc.unref();proc.stdin.unref?.();proc.stdout.unref?.();
+    return slot;
+  }
+  async function inspect(items){
+    if(current?.items!==items)terminate(current);
+    const slot=current??=open(items);
+    clearTimeout(slot.idle);
+    return new Promise((resolve,fail)=>{
+      const id=randomUUID();
+      const timer=setTimeout(()=>terminate(slot),8000);
+      slot.op={resolve,fail,id,timer,parts:[],size:0};
+      try{slot.proc.stdin.write(id+'\n','ascii');}catch{terminate(slot);}
+    });
+  }
+  return items=>{
+    if(queued>=8)reject();
+    queued++;
+    const job=tail.then(()=>inspect(items)).finally(()=>{queued--;});
+    tail=job.catch(()=>{});
+    return job;
+  };
+}
+
 export function createWindowsPrivateDirectoryAdapter({
   environment = process.env, platform = process.platform, exec = run, appFolder = "CodasWindowsAgent",
-  batchRead = false, isolatedBeta = false
+  batchRead = false, isolatedBeta = false, sessionReader = false
 } = {}) {
   const envValue = name => Object.entries(environment).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
   const localAppData = envValue("LOCALAPPDATA"), systemRoot = envValue("SystemRoot");
   if (platform !== "win32" || !localAppData || !systemRoot) reject();
   const base = path.resolve(localAppData);
-  if (!["CodasWindowsAgent", "CodasWindowsNetworkPreview", "CodasDceCandidateExport", "CodasWindowsRuntime"].includes(appFolder) &&
+  if (!["CodasWindowsAgent", "CodasWindowsNetworkPreview", "CodasDceCandidateExport", "CodasWindowsRuntime", "CodasWindowsDceRuntime", "CodasWindowsDceSelection"].includes(appFolder) &&
       !(isolatedBeta === true && /^CodasDceBeta\d{8}$/.test(appFolder))) reject();
   const parent = path.join(base,appFolder);
   const stateDir = path.join(parent,"network-v2");
   const system32 = path.join(systemRoot,"System32");
   const powershell = path.join(system32,"WindowsPowerShell","v1.0","powershell.exe");
-  const invoke = async (program,args,extra={}) => {
+  const childEnvironment = (program,extra={}) => {
     const env={...environment,...extra};
     // PowerShell 7 hosts can export incompatible module paths to Windows
     // PowerShell 5.1. Use only the selected system executable's own modules,
@@ -82,6 +154,10 @@ export function createWindowsPrivateDirectoryAdapter({
       for(const key of Object.keys(env))if(key.toLowerCase()==="psmodulepath")delete env[key];
       env.PSModulePath=path.join(path.dirname(powershell),"Modules");
     }
+    return env;
+  };
+  const invoke = async (program,args,extra={}) => {
+    const env=childEnvironment(program,extra);
     const {stdout} = await exec(program,args,{windowsHide:true,timeout:8000,maxBuffer:64*1024,env});
     return stdout.trim();
   };
@@ -104,6 +180,13 @@ export function createWindowsPrivateDirectoryAdapter({
   // retain all current-user full-access, protected-DACL and ACE checks.
   let administratorCheck;
   const elevated = () => administratorCheck ??= invoke(powershell,["-NoLogo","-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; $p=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()); $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"]).then(value=>value === "True");
+  const collect="$ErrorActionPreference='Stop'; $items=ConvertFrom-Json -InputObject $env:CODAS_ACL_BATCH; $results=@($items | ForEach-Object { $p=$_.file; $i=Get-Item -LiteralPath $p -Force; $desc=$null; if($_.acl){"+nativeDescriptor+"}; [PSCustomObject]@{file=$p;attributes=[int]$i.Attributes;descriptor=$desc} }); ";
+  const encode="ConvertTo-Json -InputObject $results -Depth 6 -Compress";
+  // Explicit DCE worker opt-in only. The importers, setup flows, tests
+  // with injected executors and standard runtime keep one-shot inspection.
+  const reader=sessionReader===true&&isolatedBeta===true&&batchRead===true&&
+    platform===process.platform&&exec===run?batchInspector(powershell,childEnvironment(powershell),
+      collect+'$line='+encode):null;
   const verifyBatch = async (sid, elevatedAdministrator) => {
     for(const file of [base,parent,stateDir]){const stat=await lstat(file);if(stat.isSymbolicLink()||!stat.isDirectory()||!equal(await realpath(file),file))reject();}
     const entries=await readdir(stateDir,{withFileTypes:true});
@@ -111,9 +194,18 @@ export function createWindowsPrivateDirectoryAdapter({
     const items=[{file:base,directory:true,acl:false},{file:parent,directory:true,acl:false},
       {file:stateDir,directory:true,acl:true,root:true},...entries.map(entry=>({file:path.join(stateDir,entry.name),directory:false,acl:true}))];
     for(const item of items){const stat=await lstat(item.file);if(stat.isSymbolicLink()||(item.directory?!stat.isDirectory():!stat.isFile())||!equal(await realpath(item.file),item.file))reject();}
-    const command="$ErrorActionPreference='Stop'; $items=ConvertFrom-Json -InputObject $env:CODAS_ACL_BATCH; $results=@($items | ForEach-Object { $p=$_.file; $i=Get-Item -LiteralPath $p -Force; $desc=$null; if($_.acl){"+nativeDescriptor+"}; [PSCustomObject]@{file=$p;attributes=[int]$i.Attributes;descriptor=$desc} }); ConvertTo-Json -InputObject $results -Depth 6 -Compress";
-    let results;try{results=JSON.parse(await invoke(powershell,["-NoLogo","-NoProfile","-NonInteractive","-Command",command],{CODAS_ACL_BATCH:JSON.stringify(items)}));}catch{reject();}
+    const batch=JSON.stringify(items);
+    let results;
+    try{
+      results=reader?await reader(batch):JSON.parse(await invoke(powershell,
+        ["-NoLogo","-NoProfile","-NonInteractive","-Command",collect+encode],{CODAS_ACL_BATCH:batch}));
+    }catch{reject();}
     if(!Array.isArray(results)||results.length!==items.length)reject();
+    if(reader){
+      // Reject a directory change while an inspection was in the queue.
+      const after=await readdir(stateDir,{withFileTypes:true});
+      if(after.length!==entries.length||after.some((v,i)=>!v.isFile()||v.name!==entries[i].name))reject();
+    }
     for(let i=0;i<items.length;i++){const item=items[i],result=results[i];if(result?.file!==item.file||!Number.isInteger(result.attributes)||(result.attributes&1024))reject();if(item.acl)verifyNativeDescriptor(result.descriptor,sid,{root:item.root===true,elevatedAdministrator});}
   };
   return async (dir,{create}) => {

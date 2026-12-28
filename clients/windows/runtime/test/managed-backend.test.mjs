@@ -40,3 +40,20 @@ test('explicit stopped-session root update preserves backend identity and revoke
   assert.deepEqual(JSON.parse(await readFile(path.join(changed.dir,'config.jsonc'),'utf8')).workspaces.allowedRoots,[b]);
  } finally {await rm(base,{recursive:true,force:true});}
 });
+
+test('DCE and Agent have independent ports, storage and owner tokens',async t=>{
+  const base=await mkdtemp(path.join(await realpath(os.tmpdir()),'codas-channels-'));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const agent=path.join(base,'CodasWindowsAgent','state-v3');
+  const dce=path.join(base,'CodasWindowsDce','state-v3');
+  const old=await prepareBackendState(agent,base);
+  const current=await prepareBackendState(dce,base,{port:29776});
+  const config=async s=>JSON.parse(await readFile(path.join(s.dir,'config.jsonc'),'utf8'));
+  assert.equal((await config(old)).server.port,29676);
+  assert.equal((await config(current)).server.publicBaseUrl,'http://127.0.0.1:29776');
+  assert.notEqual((await config(current)).storage.stateDir,(await config(old)).storage.stateDir);
+  assert.notEqual(await readFile(current.authFile,'utf8'),await readFile(old.authFile,'utf8'));
+  await assert.rejects(prepareBackendState(agent,base,{port:29776}),/BACKEND_SCOPE_MISMATCH/);
+  await assert.rejects(prepareBackendState(dce,base,{port:29777}),/BACKEND_SCOPE_MISMATCH/);
+  await old.verify();await current.verify();
+});

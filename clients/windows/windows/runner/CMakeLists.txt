@@ -27,6 +27,13 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MINOR=${FLUTT
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_PATCH=${FLUTTER_VERSION_PATCH}")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTTER_VERSION_BUILD}")
 
+# Use the same Dart define as the renderer, independent of build number.
+# Flutter stores comma-separated base64 entries in generated_config.cmake.
+file(STRINGS "${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake" codas_defines REGEX "DART_DEFINES=")
+if(codas_defines MATCHES "(=|,)Q09EQVNfRENFX1NUQU5EQUxPTkU9dHJ1ZQ==(,|\"|$)")
+  target_compile_definitions(${BINARY_NAME} PRIVATE CODAS_DCE_STANDALONE=1)
+endif()
+
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 

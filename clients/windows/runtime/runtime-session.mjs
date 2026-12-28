@@ -4,6 +4,20 @@
 import {createServer,createConnection} from 'node:net';
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 
+import {readFile} from 'node:fs/promises';
+
+// Choose the channel before touching any session record, including stop-only
+// and detached host launches. An absent or inconsistent package fails closed.
+export async function runtimeLayout() {
+  const raw=await readFile(new URL('./release-manifest.json',import.meta.url),'utf8');
+  const manifest=JSON.parse(raw.replace(/^\uFEFF/,''));
+  const dce=manifest.dceStandalone;
+  const port=dce?29776:29676;
+  if(typeof dce!=='boolean'||manifest.backendPort!==port)throw Error('RUNTIME_LAYOUT_MISMATCH');
+  return {manifest,dce,port,folder:dce?'CodasWindowsDceRuntime':'CodasWindowsRuntime',
+    stateFolder:dce?'CodasWindowsDce':'CodasWindowsAgent'};
+}
+
 const LIMIT=65536;
 const nonce=()=>randomBytes(32).toString('hex');
 const validHex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -18,8 +32,11 @@ function lines(stream,accept,invalid){
   });
 }
 
-export async function hostRuntime({worker,secret,clock=Date.now,onExit=()=>{}}){
+export async function hostRuntime({worker,secret,ownerStart=false,clock=Date.now,onExit=()=>{}}){
   if(!validHex(secret))throw Error('RUNTIME_SESSION_SECRET_REQUIRED');
+  // Only an explicitly requested DCE Owner session has a challenge. A
+  // second start, a reattach or a new host cannot reuse an earlier receipt.
+  let challenge=ownerStart===true?nonce():undefined;
   const snapshots=new Map();const sockets=new Set();let controller=null,started=false,stopping=false,exited=false,stopFailed=false;
   const remember=msg=>{
     if(!msg||typeof msg!=='object')return;
@@ -46,7 +63,7 @@ export async function hostRuntime({worker,secret,clock=Date.now,onExit=()=>{}}){
       if(phase==='authenticate'){
         if(msg?.type!=='authenticate'||!equal(msg.proof,proof(secret,'renderer',a,b))){socket.destroy();return;}
         clearTimeout(timer);phase='attached';const previous=controller;controller=socket;previous?.destroy();
-        write(socket,{type:'attached',started,stopping,pid:worker.pid});
+        write(socket,{type:'attached',started,stopping,pid:worker.pid,...(challenge?{challenge}:{})});
         for(const key of ['paired','state','diagnostic:proxy','diagnostic:public','diagnostic:backend','error','coreCandidate','networkView']){
           const entry=snapshots.get(key);if(!entry)continue;
           // A stale positive Core report must not acquire a new UI freshness lease.
@@ -57,7 +74,14 @@ export async function hostRuntime({worker,secret,clock=Date.now,onExit=()=>{}}){
       if(controller!==socket||stopping||exited)return;
       const value=msg?.value;
       if(msg?.type!=='command'||!value||typeof value!=='object')return;
-      if(value.type==='start'&&!started&&value.localConsent===true&&value.authorizationMode==='session-v1'){
+      if(value.type==='owner-start'&&!started&&challenge&&value.ownerSession?.request?.challenge===challenge&&
+         value.localConsent===undefined&&value.authorizationMode==='session-v1'&&value.dceStandalone===true&&
+         value.workspaceToolProfile==='workspace-lite-v1'){
+        // The worker must verify the actual Owner signature, selected profile
+        // and current online grant before opening a backend.
+        const bound=challenge;challenge=undefined;started=true;
+        worker.send({...value,hostChallenge:bound});
+      }else if(!ownerStart&&value.type==='start'&&!started&&value.localConsent===true&&value.authorizationMode==='session-v1'){
         started=true;worker.send(value);
       }else if(value.type==='stop')stop();
       else if(value.type==='approve'&&started&&typeof value.id==='string'&&typeof value.allow==='boolean')worker.send(value);
@@ -82,7 +106,7 @@ export async function attachRuntime({port,secret,onEvent=()=>{},onClose=()=>{}})
         if(msg?.type!=='challenge'||!validHex(msg.nonce)||!equal(msg.proof,proof(secret,'host',a,msg.nonce))){socket.destroy();return;}
         phase='attached';write(socket,{type:'authenticate',proof:proof(secret,'renderer',a,msg.nonce)});return;
       }
-      if(!attached){if(msg?.type!=='attached'){socket.destroy();return;}attached=true;clearTimeout(timer);resolve({pid:msg.pid,started:msg.started,stopping:msg.stopping,send:value=>write(socket,{type:'command',value}),detach:()=>socket.destroy()});return;}
+      if(!attached){if(msg?.type!=='attached'){socket.destroy();return;}attached=true;clearTimeout(timer);resolve({pid:msg.pid,started:msg.started,stopping:msg.stopping,...(validHex(msg.challenge)?{challenge:msg.challenge}:{}),send:value=>write(socket,{type:'command',value}),detach:()=>socket.destroy()});return;}
       if(msg?.type==='event')onEvent(msg.value);
     },()=>socket.destroy());
   });

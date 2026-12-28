@@ -15,7 +15,8 @@ async function plainDir(dir) {
   const st = await lstat(dir);
   if (!st.isDirectory() || st.isSymbolicLink() || !equal(await realpath(dir),dir)) fail('BACKEND_SCOPE_MISMATCH');
 }
-export async function prepareBackendState(stateDir,root,{previousRoots,existingOnly=false}={}) {
+export async function prepareBackendState(stateDir,root,{previousRoots,existingOnly=false,port=BACKEND_PORT}={}) {
+  if(port!==BACKEND_PORT && port!==29776)fail('BACKEND_SCOPE_MISMATCH');
   const roots=Array.isArray(root)?root:[root];
   if(!roots.length)fail('BACKEND_SCOPE_MISMATCH');
   if(!existingOnly) await mkdir(stateDir,{recursive:true});
@@ -23,7 +24,7 @@ export async function prepareBackendState(stateDir,root,{previousRoots,existingO
   const dir = path.join(stateDir,'backend');
   const config = {
     configVersion:1,
-    server:{host:'127.0.0.1',port:BACKEND_PORT,publicBaseUrl:BACKEND_URL},
+    server:{host:'127.0.0.1',port,publicBaseUrl:'http://127.0.0.1:'+port},
     workspaces:{allowedRoots:roots,worktreeRoot:path.join(stateDir,'worktrees')},
     storage:{stateDir:path.join(stateDir,'backend-storage')},
     tools:{mode:'codex'},
@@ -65,16 +66,16 @@ export async function prepareBackendState(stateDir,root,{previousRoots,existingO
   await verify({allowPrevious:true});
   return {dir,authFile:path.join(dir,'auth.json'),verify};
 }
-export async function startManagedBackend({stateDir,root,previousRoots,isStopping=()=>false,onExit=()=>{},runtime=runtimeDir}) {
-  const state = await prepareBackendState(stateDir,root,{previousRoots});
+export async function startManagedBackend({stateDir,root,previousRoots,port=BACKEND_PORT,isStopping=()=>false,onExit=()=>{},runtime=runtimeDir}) {
+  const state = await prepareBackendState(stateDir,root,{previousRoots,port});
   if(isStopping()) fail('BACKEND_STOPPED');
   const cli=path.join(runtime,'devspace','node_modules','@waishnav','devspace','dist','cli.js');
   const preload=path.join(runtime,'backend-preload.mjs');
   // Only our packaged backend; never adopt a preexisting listener or repair files.
   for(const file of [cli,preload]) if(!(await lstat(file)).isFile()) fail('BUNDLED_BACKEND_MISSING');
-  const env={...process.env,DEVSPACE_CONFIG_DIR:state.dir,CODAS_WINDOWS_STATE_DIR:stateDir,CODAS_WINDOWS_BACKEND_PORT:String(BACKEND_PORT)};
+  const env={...process.env,DEVSPACE_CONFIG_DIR:state.dir,CODAS_WINDOWS_STATE_DIR:stateDir,CODAS_WINDOWS_BACKEND_PORT:String(port)};
   delete env.NODE_OPTIONS; delete env.NODE_PATH; delete env.DEVSPACE_OAUTH_OWNER_TOKEN;
-  const child=spawn(process.execPath,['--import',pathToFileURL(preload).href,cli,'serve'],{
+  const child=spawn(process.execPath,['--import',pathToFileURL(preload).href,'--import',new URL('./workspace-context.mjs',import.meta.url).href,cli,'serve'],{
     cwd:stateDir,env,windowsHide:true,shell:false,stdio:['ignore','ignore','pipe','ipc']
   });
   // Drain stderr; report only bounded error categories in disposable CI, never
@@ -95,11 +96,11 @@ export async function startManagedBackend({stateDir,root,previousRoots,isStoppin
     child.once('exit',()=>{exited=true;resolve();if(!closing)onExit();});
     child.once('error',error=>{diagnostic('spawn-error',{code:error.code});exited=true;resolve();if(!closing)onExit();});
   });
-  child.on('message',msg=>{if(msg?.type==='listening' && msg.port===BACKEND_PORT) listening=true;});
+  child.on('message',msg=>{if(msg?.type==='listening' && msg.port===port) listening=true;});
   async function check() {
     if(exited || !listening || closing) fail('BUNDLED_BACKEND_UNAVAILABLE');
     await state.verify();
-    const response=await fetch(BACKEND_URL+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)});
+    const response=await fetch('http://127.0.0.1:'+port+'/healthz',{redirect:'error',signal:AbortSignal.timeout(2000)});
     const health=await response.json();
     if(!response.ok || health?.ok!==true || health?.name!=='devspace') fail('BUNDLED_BACKEND_UNAVAILABLE');
   }

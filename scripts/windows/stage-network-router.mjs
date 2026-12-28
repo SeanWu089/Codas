@@ -1,32 +1,13 @@
-import { mkdir, readdir, copyFile, writeFile, readFile, lstat, cp } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { mkdir, writeFile, readFile, lstat, cp } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createHash } from 'node:crypto';
+import {stageRouterSource} from '../shared/stage-router-source.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export async function stageNetworkRouter(destination) {
   if (!path.isAbsolute(destination)) throw new Error('Absolute staging destination required');
-  const source = path.join(root,'src');
-  // Only tracked-style source modules, never state, private profiles or ZIPs.
-  const entries = (await readdir(source,{withFileTypes:true})).filter(e=>e.name.endsWith('.js'));
-  if (entries.some(e=>!e.isFile() || !/^[a-z][a-z0-9-]*\.js$/.test(e.name))) {
-    throw new Error('Unexpected source entry');
-  }
-  if (!entries.some(e=>e.name==='onboarding-controller.js')) throw new Error('Missing onboarding controller');
-  await mkdir(destination); // Must be a newly created directory.
-  const dir = path.join(destination,'src');
-  await mkdir(dir);
-  const hashes = {};
-  for (const entry of entries.sort((a,b)=>a.name.localeCompare(b.name))) {
-    const input = path.join(source,entry.name), output = path.join(dir,entry.name);
-    if (!(await lstat(input)).isFile()) throw new Error('Source changed');
-    await copyFile(input,output,constants.COPYFILE_EXCL);
-    hashes[entry.name] = createHash('sha256').update(await readFile(output)).digest('hex');
-    if (hashes[entry.name] !== createHash('sha256').update(await readFile(input)).digest('hex')) {
-      throw new Error('Staging integrity check failed');
-    }
-  }
+  await mkdir(destination);
+  const hashes=await stageRouterSource(destination);
   // Bundle the exact locked pure-JS transport dependency closure. Do not
   // rely on repository or global node_modules when launched after installation.
   const lock=JSON.parse(await readFile(path.join(root,'package-lock.json'),'utf8'));

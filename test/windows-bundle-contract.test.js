@@ -37,3 +37,35 @@ test("Windows package includes an independent Router and offline setup option", 
   assert.match(startup, /\(\[string\]\(Get-Content \$RootsFile -Raw\)\)\.Trim\(\)/,
     "empty roots files should fail with an actionable error, not a null-method exception");
 });
+
+test('Windows DCE packages the context policy and uses canonical device discovery', async () => {
+  const pack=await readFile('clients/windows/windows/packaging/build-agent.ps1','utf8');
+  const backend=await readFile('clients/windows/runtime/managed-backend.mjs','utf8');
+  const policy=await readFile('clients/windows/runtime/desktop-policy.mjs','utf8');
+  const installer=await readFile('clients/windows/windows/packaging/CodasWindowsAgent.iss','utf8');
+  assert.ok(pack.includes("'workspace-context.mjs'") && backend.includes('./workspace-context.mjs'));
+  assert.match(policy, /'codas_list_devices'/);
+  assert.deepEqual([...new Set(policy.match(/[a-z]+_list_devices/g))],['codas_list_devices']);
+  const output=installer.match(/#define OutputName "([^"]+)"/)[1];
+  assert.ok(pack.includes(output+'.exe'));
+  assert.ok(pack.includes('..\\shared\\runtime\\workspace-context.mjs'));
+  assert.match(await readFile('clients/windows/runtime/workspace-context.mjs','utf8'), /shared\/runtime\/workspace-context/);
+});
+
+test('DCE build, installer and renderer agree on the isolated channel',async()=>{
+  const base='clients/windows/';
+  const read=p=>readFile(base+p,'utf8');
+  const [pack,installer,main,renderer]=await Promise.all([
+    'windows/packaging/build-agent.ps1','windows/packaging/CodasWindowsAgent.iss',
+    'windows/runner/main.cpp','lib/agent_desktop.dart'].map(read));
+  const cmake=await read('windows/runner/CMakeLists.txt');
+  const tray=await read('windows/runner/flutter_window.cpp');
+  assert.ok(pack.includes('--dart-define=CODAS_DCE_STANDALONE=true'));
+  assert.ok(cmake.includes(Buffer.from('CODAS_DCE_STANDALONE=true').toString('base64')));
+  assert.ok(cmake.includes('PRIVATE CODAS_DCE_STANDALONE=1'));
+  for(const file of [main,tray])assert.ok(file.includes('#if defined(CODAS_DCE_STANDALONE)'));
+  assert.ok(pack.includes('DCE renderer identity mismatch'));
+  assert.ok(main.includes('CodasWindowsDce-UI-v1')&&installer.includes('CodasWindowsDce-UI-v1'));
+  assert.ok(pack.includes('backendPort = $(if ($DceStandalone) { 29776 } else { 29676 })'));
+  for(const mode of ['attach','start','stop'])assert.ok(renderer.includes("'"+mode+"', _runtimeChannel"));
+});

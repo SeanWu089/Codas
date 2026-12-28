@@ -5,13 +5,17 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, realpath, stat, rename, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { startManagedBackend, BACKEND_URL, BACKEND_PORT } from './managed-backend.mjs';
+import {runtimeLayout} from './runtime-session.mjs';
+import { startManagedBackend, BACKEND_URL as LEGACY_URL } from './managed-backend.mjs';
 import { AgentConfigStore } from './core/src/agent-config.js';
 import { enrollAgent, runAgent } from './core/src/agent.js';
 import { validateOrigin, pinnedConfigStore, probeCoordinator, classifyJob, canApprove, authorizeSessionTool, validateWindowsRootScope, parseWorkspaceRoots, desktopCandidateMode, isDceLocalMetadata } from './desktop-policy.mjs';
 
 const send = (value) => { if (!process.stdout.destroyed) process.stdout.write(JSON.stringify(value)+'\n'); };
-const stateDir = path.join(process.env.LOCALAPPDATA || os.homedir(), 'CodasWindowsAgent', 'state-v3');
+const {manifest,dce:dceOnly,port:backendPort,stateFolder}=await runtimeLayout();
+const localBase=process.env.LOCALAPPDATA || os.homedir();
+const stateDir=path.join(localBase,stateFolder,'state-v3');
+const backendUrl='http://127.0.0.1:'+backendPort;
 let store = null, sessionOrigin = null;
 const profilePath = path.join(stateDir, 'profile.json');
 let active = false, stopping = false, connected = false, pending = null, backend = null;
@@ -124,32 +128,76 @@ async function start(message) {
   let stage='preflight';
   try {
     if(process.platform!=='win32') fail('WINDOWS_REQUIRED');
-    if(message.localConsent!==true) fail('LOCAL_CONSENT_REQUIRED');
-    // Only a fresh local start action can select this session grant.
+    const ownerStart=message.type==='owner-start';
+    if(ownerStart){
+      if(!dceOnly||message.localConsent!==undefined||!message.hostChallenge||
+          !message.ownerSession||message.authorizationMode!=='session-v1'||
+          manifest.workspaceToolsSupported!==true)fail('DCE_LOCAL_CONSENT_REQUIRED');
+    }else if(message.localConsent!==true) fail('LOCAL_CONSENT_REQUIRED');
+    // A local start and a signed one-time Owner start are distinct consent paths.
     const authorizationMode=message.authorizationMode==='session-v1'?'session-v1':'per-task';
+    if((message.dceStandalone===true)!==dceOnly || (dceOnly && manifest.workspaceToolsSupported===true && message.workspaceToolProfile!=='workspace-lite-v1'))fail('DCE_PROFILE_UNVERIFIED');
+    const workspaceToolProfile=dceOnly&&manifest.workspaceToolsSupported===true&&message.workspaceToolProfile==='workspace-lite-v1'&&authorizationMode==='session-v1'?'workspace-lite-v1':undefined;
     const origin=validateOrigin(message.endpoint);
     sessionOrigin=origin;
-    store=pinnedConfigStore(new AgentConfigStore(path.join(stateDir,'agent.json')),origin);
+    // Existing enrollment is a read-only input. No DCE backend credentials,
+    // worktrees or session generations are stored under the old agent.
+    const localStore=new AgentConfigStore(path.join(localBase,'CodasWindowsAgent','state-v3','agent.json'));
+    store=dceOnly?localStore:pinnedConfigStore(localStore,origin);
     const roots=await validateWorkspace(message.workspace);
     const root=roots[0];
     let config=await readPaired();
     if(config) {
-      if(config.routerUrl!==origin || config.devspace?.baseUrl!==BACKEND_URL ||
+      if((!dceOnly&&config.routerUrl!==origin) || config.devspace?.baseUrl!==LEGACY_URL ||
           config.device?.platform!=='win32' || !Array.isArray(config.device.roots) || !config.device.roots.length ||
           config.device.roots.some(r=>typeof r!=='string')) fail('PAIRING_PROFILE_MISMATCH');
     }
     // Materialize an explicitly owner-provisioned production profile before
     // starting the managed backend. Missing or invalid DCE provisioning
     // fails closed; it is not permission to switch back to legacy SSE.
-    const candidateDir=path.join(process.env.LOCALAPPDATA,'CodasWindowsNetworkPreview','network-v2');
+    let ownerAuthorization,gatewayClock;
+    const clockReady=()=>!gatewayClock||gatewayClock.ready();
+    let candidateDir=path.join(process.env.LOCALAPPDATA,'CodasWindowsNetworkPreview','network-v2');
     const {createWindowsPrivateDirectoryAdapter}=await import('./network-state-acl.mjs');
-    const verify=createWindowsPrivateDirectoryAdapter({appFolder:'CodasWindowsNetworkPreview',batchRead:true});
-    const {prepareProductionDceProfile}=await import('./network-router/src/dce-production-profile.js');
-    await prepareProductionDceProfile({directory:candidateDir,verifyPrivateDirectory:verify,
-      legacyDevice:config?.device,approvedRoots:roots,localConsent:authorizationMode==='session-v1'});
+    let verify=createWindowsPrivateDirectoryAdapter({appFolder:'CodasWindowsNetworkPreview',batchRead:true});
+    if(dceOnly){
+      if(!config||authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
+      const {existingDceSelection}=await import('./network-router/src/dce-existing-state.js');
+      const selected=await existingDceSelection({localAppData:process.env.LOCALAPPDATA,
+        verifyPrivateDirectory:appFolder=>createWindowsPrivateDirectoryAdapter({appFolder,isolatedBeta:true,batchRead:true,sessionReader:true})});
+      candidateDir=selected.directory;verify=selected.verify;
+      if(selected.pin.endpoint!==origin)fail('DCE_PROFILE_UNVERIFIED');
+      // Refuse an incomplete capability upgrade before starting DevSpace.
+      if(workspaceToolProfile){
+        const {prepareWindowsWorkspace}=await import('./dce-workspace-access.mjs');
+        if(selected.profile.workspaceAuthorizationMode==='owner-v2'){
+          const {syncWindowsGatewayClock}=await import('./dce-gateway-clock.mjs');
+          gatewayClock=await syncWindowsGatewayClock({selected});
+          if(stopping)return;
+        }
+        try{ownerAuthorization=await prepareWindowsWorkspace({selected,roots,clock:gatewayClock?.now});}
+        catch{fail('DCE_WORKSPACE_GRANT_REQUIRED');}
+      }
+      if(ownerStart){
+        if(!ownerAuthorization||!gatewayClock)fail('DCE_LOCAL_CONSENT_REQUIRED');
+        const {verifyWindowsOwnerSession}=await import('./dce-owner-session.mjs');
+        await verifyWindowsOwnerSession({proof:message.ownerSession,challenge:message.hostChallenge,
+          selected,roots,label:os.hostname().toLowerCase(),adapter:ownerAuthorization,clock:gatewayClock});
+        if(stopping)return;
+      }
+      // Fail before starting the backend if the previous member still owns
+      // its port. The operator coordinates an exclusive, reversible handoff.
+      const {createServer}=await import('node:net');
+      const probe=createServer();
+      await new Promise((resolve,reject)=>{probe.once('error',()=>reject(Error('DCE_MEMBER_ALREADY_RUNNING')));probe.listen(selected.profile.port,'127.0.0.1',()=>probe.close(resolve));});
+    }else{
+      const {prepareProductionDceProfile}=await import('./network-router/src/dce-production-profile.js');
+      await prepareProductionDceProfile({directory:candidateDir,verifyPrivateDirectory:verify,
+        legacyDevice:config?.device,approvedRoots:roots,localConsent:authorizationMode==='session-v1'});
+    }
     diagnostic('backend','checking');
-    backend=await startManagedBackend({stateDir,root:roots,previousRoots:config?.device.roots,isStopping:()=>stopping,onExit:()=>{if(!stopping){send({type:'error',code:'BUNDLED_BACKEND_UNAVAILABLE'});void stop();}}});
-    process.env.CODASSOL_DEVSPACE_AUTH_FILE=backend.authFile;
+    backend=await startManagedBackend({stateDir,port:backendPort,root:roots,previousRoots:config?.device.roots,isStopping:()=>stopping,onExit:()=>{if(!stopping){send({type:'error',code:'BUNDLED_BACKEND_UNAVAILABLE'});void stop();}}});
+    process.env.CODAS_DEVSPACE_AUTH_FILE=backend.authFile;
     await verifyApprovedBackend(root);
     if(stopping) return;
     // Explicit production-candidate mode is hosted by the same worker that
@@ -169,18 +217,18 @@ async function start(message) {
         if(stopping)return;
         const {startDceDesktopCandidate}=await import('./network-router/src/dce-desktop-candidate.js');
         const {DevSpaceLocalOAuth}=await import('./network-router/src/devspace-local-auth.js');
-        const localOAuth=new DevSpaceLocalOAuth({baseUrl:BACKEND_URL,ownerTokenPath:backend.authFile});
+        const localOAuth=new DevSpaceLocalOAuth({baseUrl:backendUrl,ownerTokenPath:backend.authFile});
         let tokenRequest=null;
         const accessToken=()=>tokenRequest??(tokenRequest=localOAuth.accessToken().finally(()=>{tokenRequest=null;}));
         const authorizePayload=async payload=>{
-          if(!active||stopping)return false;
+          if(!active||stopping||!clockReady())return false;
           if(isDceLocalMetadata(payload))return true;
           const job={expiresAt:Date.now()+15000,payload:{type:'devspace-http',request:{method:'POST',path:'/mcp',bodyBase64:Buffer.from(JSON.stringify(payload)).toString('base64')}}};
           const kind=classifyJob(job);
           if(kind.type==='protocol')return true;
           return authorizeSessionTool({mode:authorizationMode,kind,job,getState:()=>({enabled:active&&!stopping,connected:active&&!stopping}),verifyBackend:()=>verifyApprovedBackend(root)});
         };
-        coreCandidate=await startDceDesktopCandidate({directory:candidateDir,verifyPrivateDirectory:verify,localRouter:{label:os.hostname(),roots,backendPort:BACKEND_PORT,hasConsent:()=>active&&!stopping,checkBackend:async()=>{await backend.check();return !stopping;},accessToken,authorizePayload,proxy:process.env.HTTPS_PROXY||process.env.https_proxy||process.env.HTTP_PROXY||process.env.http_proxy||undefined}});
+        coreCandidate=await startDceDesktopCandidate({directory:candidateDir,verifyPrivateDirectory:verify,clock:gatewayClock?.now,localRouter:{label:os.hostname(),roots,workspaceToolProfile,ownerAuthorization,remoteTaskMode:workspaceToolProfile?'remote-workspace-v1':undefined,backendPort,hasConsent:()=>active&&!stopping,checkBackend:async()=>{await backend.check();return !stopping&&clockReady();},accessToken,authorizePayload,proxy:process.env.HTTPS_PROXY||process.env.https_proxy||process.env.HTTP_PROXY||process.env.http_proxy||undefined}});
         if(!coreCandidate)fail('DCE_PROFILE_UNVERIFIED');
         if(stopping){await coreCandidate.stop();return;}
         // Publish status independently of the renderer. Match the Mac DCE
@@ -190,7 +238,8 @@ async function start(message) {
         let viewBusy=false;
         const publishView=async()=>{
           if(stopping||viewBusy)return;viewBusy=true;
-          try{const value=await coreCandidate.readNetworkView();if(!stopping)send({type:'networkView',source:'dce',value});}
+          void gatewayClock?.refresh();
+          try{const value=await coreCandidate.readDisplayView();if(!stopping)send({type:'networkView',source:'dce',value});}
           finally{viewBusy=false;}
         };
         publish();corePoll=setInterval(publish,1000);
@@ -201,6 +250,7 @@ async function start(message) {
         return;
       }
     } catch(e){if(e.code!=='ENOENT'||candidatePresent)throw e;}
+    if(dceOnly)fail('DCE_PROVISIONING_REQUIRED');
     // The legacy origin is irrelevant to a provisioned local DCE contender.
     void probePublic(true);
     if(!config) {
@@ -209,7 +259,7 @@ async function start(message) {
       stage='pairing';
       config=await enrollAgent({
         routerUrl:origin,pairingToken:code,deviceId:'windows-'+randomUUID(),
-        label:os.hostname(),roots,devspaceBaseUrl:BACKEND_URL,configStore:store
+        label:os.hostname(),roots,devspaceBaseUrl:backendUrl,configStore:store
       });
     }
     else if(JSON.stringify(config.device.roots)!==JSON.stringify(roots)) {
@@ -227,7 +277,7 @@ async function start(message) {
     if(!stopping) state('stopped');
   } catch(e) {
     if(!stopping) {
-      const known=['WINDOWS_REQUIRED','LOCAL_CONSENT_REQUIRED','HTTPS_ORIGIN_REQUIRED','LEGACY_INGRESS_RETIRED','WORKSPACE_REQUIRED','WORKSPACE_SCOPE_REQUIRED','APPROVED_BACKEND_CONFIG_REQUIRED','BACKEND_SCOPE_MISMATCH','APPROVED_BACKEND_UNAVAILABLE','BUNDLED_BACKEND_MISSING','BUNDLED_BACKEND_UNAVAILABLE','PAIRING_PROFILE_MISMATCH','PAIRING_REQUIRED','DCE_PROFILE_UNVERIFIED','DCE_LOCAL_CONSENT_REQUIRED','DCE_PROVISIONING_REQUIRED'];
+      const known=['WINDOWS_REQUIRED','LOCAL_CONSENT_REQUIRED','HTTPS_ORIGIN_REQUIRED','LEGACY_INGRESS_RETIRED','WORKSPACE_REQUIRED','WORKSPACE_SCOPE_REQUIRED','APPROVED_BACKEND_CONFIG_REQUIRED','BACKEND_SCOPE_MISMATCH','APPROVED_BACKEND_UNAVAILABLE','BUNDLED_BACKEND_MISSING','BUNDLED_BACKEND_UNAVAILABLE','PAIRING_PROFILE_MISMATCH','PAIRING_REQUIRED','DCE_PROFILE_UNVERIFIED','DCE_LOCAL_CONSENT_REQUIRED','DCE_PROVISIONING_REQUIRED','DCE_MEMBER_ALREADY_RUNNING','DCE_WORKSPACE_GRANT_REQUIRED'];
       const code=known.includes(e?.message)?e.message:
         stage==='sse'&&e?.code==='SSE_UNAVAILABLE'?'SSE_UNAVAILABLE':
         stage==='sse'&&[401,403].includes(e?.status)?'SSE_AUTH_REJECTED':
@@ -246,7 +296,7 @@ const input=createInterface({input:process.stdin,terminal:false});
 input.on('line',line=>{
   if(line.length>65536 || stopping) return;
   let msg;try{msg=JSON.parse(line);}catch{return;}
-  if(msg?.type==='start') void start(msg);
+  if(msg?.type==='start'||msg?.type==='owner-start') void start(msg);
   else if(msg?.type==='stop') stop();
   else if(msg?.type==='approve' && pending && msg.id===pending.id) settle(msg.allow===true);
 });
