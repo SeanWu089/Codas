@@ -40,8 +40,74 @@ function adviseWorkspaceOpen(reply){
 }
 export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Date.now}){
   const sessions=new Map(),bindings=new Map(),pending=new Map();
+  // A desktop receiver admits only one frame at a time. Wait before a
+  // reservation or timestamp exists. Never retry a frame that was sent.
+  const turns=new Map();
+  let outstanding=0;
+  const busy=()=>Response.json({error:'tpn_target_busy'},{status:503,
+    headers:{'cache-control':'no-store','x-dce-not-sent':'target_busy'}});
+  async function checkUntil(signal,recheck,remaining){
+    let timer,cancel;
+    try{
+      const stop=new Promise(resolve=>{
+        cancel=()=>resolve(unavailable());
+        timer=setTimeout(()=>resolve(busy()),remaining);
+        signal.addEventListener('abort',cancel,{once:true});
+      });
+      return await Promise.race([stop,recheck()]);
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',cancel);
+    }
+  }
+  async function inTurn(socket,signal,recheck,run){
+    if(signal.aborted)return unavailable();
+    let waiting=turns.get(socket);
+    if(outstanding>=32||waiting?.size>=8)return busy();
+    outstanding++;
+    const queued=!!waiting,start=clock(),limit=15000;
+    if(!waiting){
+      waiting=new Set();
+      turns.set(socket,waiting);
+    }else{
+      const refusal=await new Promise(resolve=>{
+        const wake=error=>{
+          if(!waiting.delete(wake))return;
+          clearTimeout(timer);
+          signal.removeEventListener('abort',cancel);
+          resolve(error);
+        };
+        const cancel=()=>wake(unavailable());
+        const timer=setTimeout(()=>wake(busy()),limit);
+        signal.addEventListener('abort',cancel,{once:true});
+        waiting.add(wake);
+      });
+      if(refusal){outstanding--;return refusal;}
+    }
+    try{
+      if(signal.aborted||turns.get(socket)!==waiting)return unavailable();
+      const waitMs=clock()-start;
+      if(waitMs<0||waitMs>=limit)return busy();
+      if(queued&&recheck){
+        const error=await checkUntil(signal,recheck,limit-waitMs);
+        if(error)return error;
+        if(signal.aborted||turns.get(socket)!==waiting)return unavailable();
+        if(clock()<start||clock()-start>=limit)return busy();
+      }
+      return await run(queued?waitMs:0);
+    }finally{
+      outstanding--;
+      if(turns.get(socket)===waiting){
+        const next=waiting.values().next().value;
+        if(next)next();
+        else turns.delete(socket);
+      }
+    }
+  }
   function close(socket){
     sessions.delete(socket);
+    for(const wake of turns.get(socket)??[])wake(offline());
+    turns.delete(socket);
     for(const [key,b] of bindings)if(b.socket===socket)bindings.delete(key);
     for(const p of pending.values())if(p.socket===socket)p.finish(unknownOutcome());
   }
@@ -84,14 +150,17 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
             if(item.type==='text'&&typeof item.text==='string')item.text=item.text.replaceAll(wid,prefix+wid);
           }
         }
-        bindings.set(key,{node,socket,digest:p.digest});
+        if(!prior||prior.node!==node||prior.digest!==p.digest)bindings.set(key,{node,socket,digest:p.digest});
         socket.serializeAttachment?.({...socket.deserializeAttachment(),probeBinding:{key,digest:p.digest}});
       }
       if(reply.result.structuredContent){
         const sc=reply.result.structuredContent;
         sc.tpn_route='direct';
         sc.tpn_wss_ms=clock()-p.issued;
-        if(p.plugin)addTargetTiming(sc,msg.timing);
+        if(p.plugin){
+          sc.tpn_queue_ms=p.queueMs;
+          addTargetTiming(sc,msg.timing);
+        }
         if(p.grouped)sc.tpn_read_mode='single_frame';
         // Legacy tpn_wss_ms includes the durable operation reservation.
         // Keep that definition stable and expose its nested duration only.
@@ -103,7 +172,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
   }
   // The public Worker has already checked this exact OAuth grant online.
   // Only its hash is needed for workspace affinity. No bearer is sent to peers.
-  async function dispatch(request,affinity,operation=null,plugin=false,group=null){
+  async function dispatch(request,affinity,operation=null,plugin=false,group=null,recheck){
     const payload=JSON.parse(decodeWssBody(await readWssBody(request)).toString());
     const call=parseWorkspaceLiteCall(payload,{multipleReads:plugin}),auth=request.headers.get('authorization');
     if(!call||!/^Bearer \S+$/.test(auth??''))return deny();
@@ -112,45 +181,64 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
     const node=open?call.args.device_id:bound?.node;
     if(!node)return deny();
     const socket=socketFor(node),session=sessions.get(socket);
-    if(!session||pending.size>=32||!core()||request.signal.aborted)return unavailable();
+    const route=core();
+    if(!session||!route||request.signal.aborted)return unavailable();
     const digest=grantFor(socket);
     if(!digest||!open&&(bound.socket!==socket||bound.digest!==digest))return deny();
     const grouped=call.name==='read'&&call.args.additional_files?[call.args,...call.args.additional_files]:null;
     if(grouped&&(!operation||!plugin||socket.deserializeAttachment()?.readFiles!==1))return deny();
-    if(group&&!group.active())return unavailable();
-    const id=randomUUID(),issued=clock(),end=group?.end??issued+25000;
-    const epoch=core()?.epoch;
-    let receipt,reserveMs;
-    if(operation){
-      const rpcKey=plugin&&typeof payload.id==='string'&&uuid.test(payload.id)?payload.id:null;
-      const reserveStarted=clock();
-      receipt=await journal.reserve(actor,operation,node,digest,group?.parent??call,rpcKey);
-      reserveMs=Math.max(0,clock()-reserveStarted);
-      if(receipt.error)return Response.json({error:receipt.error},{status:409});
-      if(core()?.epoch!==epoch||!current(node,socket,digest)||request.signal.aborted||clock()-issued>1500||group&&!group.active()){
-        receipt.finish('not_sent');return unavailable();
+    const epoch=route.epoch;
+    const valid=()=>{
+      const currentRoute=core();
+      if(request.signal.aborted||!currentRoute||currentRoute.epoch!==epoch||currentRoute.nodeId!==route.nodeId||
+         sessions.get(socket)!==session||!current(node,socket,digest))return false;
+      if(operation&&socket.deserializeAttachment()?.tpnSession!==session)return false;
+      if(group)return group.active();
+      if(open)return true;
+      const key=actor+'/'+call.args.workspace_id;
+      const latest=bindings.get(key);
+      return latest?.socket===socket&&latest.node===node&&latest.digest===digest&&(!operation||stillBound(key,latest));
+    };
+    // A compatibility group already owns the turn for all its frames.
+    // Its individual frames must never enqueue again.
+    if(group)return send(group.queueMs);
+    return inTurn(socket,request.signal,recheck,send);
+
+    async function send(queueMs){
+      if(!valid())return unavailable();
+      const id=randomUUID(),issued=clock(),end=group?.end??issued+25000;
+      let receipt,reserveMs;
+      if(operation){
+        const rpcKey=plugin&&typeof payload.id==='string'&&uuid.test(payload.id)?payload.id:null;
+        const reserveStarted=clock();
+        receipt=await journal.reserve(actor,operation,node,digest,group?.parent??call,rpcKey);
+        reserveMs=Math.max(0,clock()-reserveStarted);
+        if(receipt.error)return Response.json({error:receipt.error},{status:409});
+        if(!valid()||clock()-issued>1500){
+          receipt.finish('not_sent');return unavailable();
+        }
+        // Complete the caller's receipt only after all files and the final
+        // online check. Subsequent frames still have independent receipts.
+        if(group?.parent){group.receipt=receipt;receipt=null;}
       }
-      // Complete the caller's receipt only after all files and the final
-      // online check. Subsequent frames still have independent receipts.
-      if(group?.parent){group.receipt=receipt;receipt=null;}
+      const frame=encodeWssMessage({operation,type:'tpn-call',node,session,digest,id,issued,payload});
+      return new Promise(resolve=>{
+        const timer=setTimeout(()=>finish(unknownOutcome()),Math.max(1,end-clock()));
+        function finish(response){
+          clearTimeout(timer);pending.delete(id);
+          try{receipt?.finish(response.ok?'completed':response.status===403?'denied':'uncertain');}
+          catch{return resolve(unknownOutcome());}
+          resolve(response);
+        }
+        pending.set(id,{finish,operation,plugin,queueMs,reserveMs,epoch,actor,open,grouped,socket,digest,end,issued,rpcId:payload.id});
+        try{socket.send(frame);}catch{finish(unknownOutcome());}
+      });
     }
-    const frame=encodeWssMessage({operation,type:'tpn-call',node,session,digest,id,issued,payload});
-    return new Promise(resolve=>{
-      const timer=setTimeout(()=>finish(unknownOutcome()),Math.max(1,end-clock()));
-      function finish(response){
-        clearTimeout(timer);pending.delete(id);
-        try{receipt?.finish(response.ok?'completed':response.status===403?'denied':'uncertain');}
-        catch{return resolve(unknownOutcome());}
-        resolve(response);
-      }
-      pending.set(id,{finish,operation,plugin,reserveMs,epoch,actor,open,grouped,socket,digest,end,issued,rpcId:payload.id});
-      try{socket.send(frame);}catch{finish(unknownOutcome());}
-    });
   }
   // Pre-upgrade desktops still accept only single reads. Decide before
   // sending anything. A lost session or denial never selects a second route.
   async function sequentialReads(request,payload,actor,operation,group){
-    const {end,active}=group,begin=clock();
+    const {end,active,queueMs}=group,begin=clock();
     let reserveMs=0,complete=true;
     const timing=Object.fromEntries(timingFields.map(k=>[k,0]));
     try{
@@ -160,7 +248,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
         // The parent UUID and the complete group fingerprint are reserved
         // first. All later frames have their own operation and receipt.
         const id=index?clock()+'.'+randomUUID():operation;
-        const response=await dispatch(part,actor,id,true,index?{end,active}:group);
+        const response=await dispatch(part,actor,id,true,index?{end,active,queueMs}:group);
         if(!response.ok)throw response;
         const data=await response.json();
         if(!active()||data.id!==rpc.id||!data.result)return null;
@@ -172,7 +260,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
       });
       if(!reply||!active())return deny();
       Object.assign(reply.result.structuredContent,{
-        tpn_route:'direct',tpn_read_mode:'sequential',tpn_reserve_ms:reserveMs,tpn_wss_ms:clock()-begin
+        tpn_route:'direct',tpn_read_mode:'sequential',tpn_queue_ms:queueMs,tpn_reserve_ms:reserveMs,tpn_wss_ms:clock()-begin
       });
       if(complete)addTargetTiming(reply.result.structuredContent,timing);
       return Response.json(reply,{headers:{'cache-control':'no-store','x-tpn-direct':'1'}});
@@ -180,16 +268,22 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
   }
   async function dispatchReads(request,payload,actor,operation,call,binding,info,beforeRelease){
     const {node,socket,digest}=binding,key=actor+'/'+call.args.workspace_id;
-    const epoch=core()?.epoch,end=clock()+25000;
-    const active=()=>!request.signal.aborted&&clock()<end&&core()?.epoch===epoch&&
+    const epoch=core()?.epoch;
+    const group={parent:call};
+    const active=()=>!request.signal.aborted&&clock()<group.end&&core()?.epoch===epoch&&
       current(node,socket,digest)&&socket.deserializeAttachment()?.tpnSession===info.tpnSession&&
       stillBound(key,binding);
-    const group={end,active,parent:call};
     let state='uncertain';
     try{
-      const response=info.readFiles===1?
-        await dispatch(request,actor,operation,true,group):
-        await sequentialReads(request,payload,actor,operation,group);
+      // Release the turn when the receiver is free. The final online check
+      // still protects every byte of the response and the parent receipt.
+      const response=await inTurn(socket,request.signal,beforeRelease,queueMs=>{
+        Object.assign(group,{end:clock()+25000,active,queueMs});
+        if(!active())return unavailable();
+        return info.readFiles===1?
+          dispatch(request,actor,operation,true,group):
+          sequentialReads(request,payload,actor,operation,group);
+      });
       if(!response.ok){
         if(response.status===403)state='denied';
         return response;
@@ -254,7 +348,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
         }
         if(grouped)return dispatchReads(request,payload,actor,operation,call,binding,info,beforeRelease);
       }
-      return dispatch(request,actor,operation,!!plugin);
+      return dispatch(request,actor,operation,!!plugin,null,beforeRelease);
     }
     const regularRead=call.name==='read'&&!call.args.path.startsWith('~/');
     if(!opening&&!probeName(payload)&&!regularRead)return normal();
@@ -267,9 +361,9 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
       if(b&&!bindings.has(b.key)&&bindings.size<512)bindings.set(b.key,{node,socket,digest:b.digest});
     }
     if(opening&&route&&route.nodeId!==node&&probeName(payload)==='checkout'&&sessions.has(socket)){
-      return dispatch(request,actor);
+      return dispatch(request,actor,null,false,null,beforeRelease);
     }
-    if(!opening&&bindings.has(key)&&(probeName(payload)||attachment?.desktop&&regularRead))return dispatch(request,actor);
+    if(!opening&&bindings.has(key)&&(probeName(payload)||attachment?.desktop&&regularRead))return dispatch(request,actor,null,false,null,beforeRelease);
     if(!opening&&!probeName(payload))return normal();
     const joined=sessions.has(socket)&&core()?.nodeId===node;
     const digest=joined?grantFor(socket):null;

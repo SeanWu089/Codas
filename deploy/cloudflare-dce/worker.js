@@ -1,4 +1,5 @@
 import {tpnJournal} from '../../src/tpn-journal.js';
+import {retireIdlePredecessor} from './socket-expiry.js';
 import {probeName} from '../../src/tpn-probe.js';
 import {resolveTpnGrant} from '../../src/tpn-grant.js';
 import {tpnBroker} from '../../src/tpn-broker.js';
@@ -6,10 +7,12 @@ import {browserPage} from '../../src/dce-owner-browser.js';
 import {DurableObject} from 'cloudflare:workers';
 import {createHash,randomBytes,timingSafeEqual,createPrivateKey} from 'node:crypto';
 import {applyDceJournalAction} from '../../src/dce-journal-transition.js';
+import {refreshDceLease} from './lease-refresh.js';
 import {readDceMemberPresence} from '../../src/dce-member-presence.js';
 import {isNodeId,isNetworkId} from '../../src/network-identity.js';
 import {classifyDceCoreFailure,selectDceCore,selectDceMcpIngress,createDceMcpIngress} from '../../src/dce-mcp-ingress.js';
 import {createDceWssBroker} from '../../src/dce-wss-broker.js';
+import {createHandoffGate,dispatchCoreRead,handoffHint,handoffFailure,handoffToolError} from './handoff.js';
 import {readWssBody,decodeWssBody,parseWssMessage,encodeWssMessage,validMessageId} from '../../src/dce-wss-protocol.js';
 import {dceDiscoveryResponse,dceToolAuthResponse,isModernMcp,prepareModernMcp,modernMcpResponse} from '../../src/dce-mcp-discovery.js';
 import {createDceOAuthService} from '../../src/dce-oauth-service.js';
@@ -67,6 +70,13 @@ export class CodasDceJournal extends DurableObject{
           attachment=>this.ownerTransport().dispatchMember(attachment,'owner-current',{}),
           this.env.DCE_TPN_SIGNED_GRANT_PINS)});
     this.wss=createDceWssBroker({readRoute:()=>this.coreRoute(),findSocket:id=>this.memberSocket(id)});
+    if(connectorEnabled(env))this.handoff=createHandoffGate({snapshot:target=>{
+      const state=this.currentState(),e=state?.election,c=config(this.env);
+      if(!e||e.pending||!e.authority.epoch||target!=='core'&&
+         !this.memberAllowed(target,JSON.parse(this.env.DCE_NODE_TOKEN_HASHES)[target],state))return {blocked:true};
+      const route=selectDceCore({state,networkId:c.networkId,ownerId:c.ownerId});
+      return {route,socket:route&&this.memberSocket(target==='core'?route.nodeId:target,state)};
+    }});
     if(this.tasks)this.remote=createDceRemoteTaskBroker({networkId:config(env).networkId,readRoute:()=>this.coreRoute(),findSocket:id=>this.memberSocket(id),authorizeSubmission:async({submission})=>this.ctx.storage.transactionSync(()=>JSON.stringify(this.tasks.get(submission.id))===JSON.stringify(submission))});
     if(env.DCE_MCP_GATEWAY_MODE==='shared-wss-v1')this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'));
   }
@@ -78,6 +88,30 @@ export class CodasDceJournal extends DurableObject{
       platforms:JSON.parse(this.env.DCE_OWNER_NODE_PLATFORMS),memberAllowed:(id,verifier)=>this.memberAllowed(id,verifier),verifierFor:id=>JSON.parse(this.env.DCE_NODE_TOKEN_HASHES)[id]});
   }
   coreRoute(){const c=config(this.env);return selectDceCore({state:this.currentState(),networkId:c.networkId,ownerId:c.ownerId});}
+  checkAccess(request){
+    return this.env.DCE_OAUTH_AUTHORITY.getByName('codas-dce-oauth-primary').fetch(
+      new Request(this.env.DCE_MCP_GATEWAY_ORIGIN+'/internal/tpn-status',
+        {method:'POST',headers:{authorization:request.headers.get('authorization')}}));
+  }
+  verifiedCore(ws,epoch){
+    if(!this.handoff)return;
+    const a=ws?.deserializeAttachment();
+    if(a&&a.awaitingEpoch===epoch){
+      delete a.awaitingEpoch;
+      ws.serializeAttachment(a);
+    }
+    this.handoff.verified(epoch);
+  }
+  async waitForHandoff(request,target,recheck,timing){
+    const result=await this.handoff.wait(target,request.signal,timing);
+    if(!result)return null;
+    const {reason,waitMs}=result;
+    console.log(JSON.stringify({event:'dce_handoff',route:target==='core'?'core':'checkout',
+      outcome:reason??'ready',wait_ms:waitMs}));
+    if(reason)return handoffFailure(reason);
+    const denied=await recheck();
+    return denied??(request.signal.aborted?handoffFailure('cancelled'):null);
+  }
   memberAllowed(id,verifier,state=this.currentState()){const c=config(this.env),e=state?.election,m=e?.manifest;return isNodeId(id)&&typeof verifier==='string'&&/^[a-f0-9]{64}$/.test(verifier)&&JSON.parse(this.env.DCE_NODE_TOKEN_HASHES)[id]===verifier&&e?.protocol===2&&!e.pending&&m?.networkId===c.networkId&&m.ownerId===c.ownerId&&m.eligible.includes(id)&&m.members.includes(id)&&!m.revoked.includes(id)&&e.acknowledged.includes(id);}
   memberSocket(id,state){const sockets=this.ctx.getWebSockets(id).filter(s=>s.readyState===1);if(sockets.length!==1)return null;const a=sockets[0].deserializeAttachment();return a?.nodeId===id&&this.memberAllowed(id,a.verifier,state)?sockets[0]:null;}
   presence(actor,state=this.currentState(),observations){
@@ -98,6 +132,7 @@ export class CodasDceJournal extends DurableObject{
     return view ? hash(JSON.stringify(view.devices.map(d=>[d.id,d.presence]))) : null;
   }
   notify(kind,lease){
+    if(kind!=='lease')this.handoff?.changed();
     // Only opted-in clients receive events. No secrets, grants or proof
     // material are included. The actual journal is always authoritative.
     const data=encodeWssMessage({type:'control-change',kind,...(lease?{
@@ -147,13 +182,51 @@ export class CodasDceJournal extends DurableObject{
       reply.ok=true;
     }catch{/* Pending revisions require a new membership handshake. */}
     ws.send(encodeWssMessage(reply));
+    if(m.action==='verify-state'&&reply.ok&&reply.result===true)this.verifiedCore(ws,m.payload.observedEpoch);
     if(!reply.ok&&m.action==='status')ws.close(1008,'refresh membership');
   }
+  refreshLease(ws,m){
+    if(!validMessageId(m.id))return;
+    let update;
+    try{
+      const a=ws.deserializeAttachment();
+      if(a?.leaseRefresh===1&&m.payload&&typeof m.payload==='object'&&
+         !Array.isArray(m.payload)&&JSON.stringify(m.payload).length<=4096&&
+         typeof m.payload.claim?.fencingToken==='string'){
+        update=this.ctx.storage.transactionSync(()=>{
+          const state=this.currentState();
+          if(!state||this.memberSocket(a.nodeId,state)!==ws)return null;
+          const r=refreshDceLease({state,actor:a.nodeId,config:config(this.env),
+            now:Date.now(),payload:m.payload,presentedTokenHash:hash(m.payload.claim.fencingToken)});
+          if(!r)return null;
+          this.ctx.storage.sql.exec('UPDATE dce_state SET value=? WHERE id=1',JSON.stringify(r.state));
+          return {lease:r.lease,remaining:r.remaining};
+        });
+      }
+    }catch{/* A refused or failed write is not a usable renewal. */}
+    const lease=update?.lease;
+    if(lease){
+      this.verifiedCore(ws,lease.epoch);
+      this.notify('lease',lease);
+    }
+    console.log(JSON.stringify({event:'dce_lease_refresh',accepted:!!lease,remaining_ms:update?.remaining}));
+    ws.send(encodeWssMessage({type:'lease-result',id:m.id,ok:!!lease,
+      ...(lease?{epoch:lease.epoch,expiresAt:lease.expiresAt}:{})}));
+  }
   async webSocketMessage(ws,message){
+    if(ws.readyState!==1)return;
     if(this.env.DCE_MCP_GATEWAY_MODE!=='shared-wss-v1'){this.webSocketClose(ws);ws.close(1008,'disabled');return;}
     let m;try{m=parseWssMessage(message);}catch{this.webSocketClose(ws);ws.close(1008,'invalid frame');return;}
+    // Auto-pong is recorded by the platform. A real inbound frame is also
+    // evidence of activity. Outbound notifications are not.
+    ws.serializeAttachment({...ws.deserializeAttachment(),lastFrameAt:Date.now()});
+    if(m.type==='lease-refresh'){this.refreshLease(ws,m);return;}
     if(m.type==='control-read'){this.controlRead(ws,m);return;}
-    if(this.probes&&['tpn-join','tpn-result'].includes(m.type)){this.probes.receive(ws,m);return;}
+    if(this.probes&&['tpn-join','tpn-result'].includes(m.type)){
+      this.probes.receive(ws,m);
+      if(m.type==='tpn-join')this.handoff?.changed();
+      return;
+    }
     if(m.type==='target-result'){this.remote?.receive(ws,message);return;}
     if(m.type!=='remote-dispatch'){this.wss.receive(ws,message);return;}
     if(!this.remote||!validMessageId(m.id)||!validMessageId(m.parentId))return;
@@ -204,11 +277,20 @@ export class CodasDceJournal extends DurableObject{
         if(this.env.DCE_MCP_GATEWAY_MODE!=='shared-wss-v1'||request.method!=='GET'||request.headers.get('upgrade')?.toLowerCase()!=='websocket')return json({error:'not_found'},404);
         const id=request.headers.get('x-dce-internal-node'),verifier=request.headers.get('x-dce-internal-verifier');
         if(!this.memberAllowed(id,verifier))return json({error:'not_admitted'},403);
-        // Do not replace an existing authenticated socket. Reconnect only
-        // once its predecessor has closed. No authority is granted here.
-        if(this.ctx.getWebSockets(id).some(s=>s.readyState===1))return json({error:'duplicate_session'},409);
+        const leader=this.coreRoute();
+        if(!retireIdlePredecessor(this.ctx,id,verifier,leader?.nodeId,
+          ws=>this.webSocketClose(ws)))return json({error:'duplicate_session'},409);
         if(this.ctx.getWebSockets().length>=128)return json({error:'connection_limit'},503);
-        const [client,server]=Object.values(new WebSocketPair());this.ctx.acceptWebSocket(server,[id]);server.serializeAttachment({nodeId:id,verifier});server.send(JSON.stringify({type:'ready',version:1,controlReads:1}));this.notify('presence');return new Response(null,{status:101,webSocket:client});
+        const [client,server]=Object.values(new WebSocketPair());
+        this.ctx.acceptWebSocket(server,[id]);
+        // A restarted process has the installation identity but may lack
+        // the previous process's claim. Preserve this hint over hibernation.
+        const awaitingEpoch=this.handoff&&leader?.nodeId===id?leader.epoch:undefined;
+        const leaseRefresh=request.headers.get('x-dce-internal-refresh')==='1'?1:undefined;
+        server.serializeAttachment({nodeId:id,verifier,lastFrameAt:Date.now(),awaitingEpoch,leaseRefresh});
+        server.send(JSON.stringify({type:'ready',version:1,controlReads:1,leaseRefresh}));
+        this.notify('presence');
+        return new Response(null,{status:101,webSocket:client});
       }
       if(pathname==='/wss-dispatch'||pathname==='/tpn-checked-dispatch'){
         if(this.env.DCE_MCP_GATEWAY_MODE!=='shared-wss-v1'||request.method!=='POST')return json({error:'not_found'},404);
@@ -216,9 +298,7 @@ export class CodasDceJournal extends DurableObject{
           // Only this internal route accepts probes. No socket lookup or
           // workspace dispatch until the authority confirms a live grant.
           const began=Date.now();
-          const auth=request.headers.get('authorization');
-          const checkAccess=()=>this.env.DCE_OAUTH_AUTHORITY.getByName('codas-dce-oauth-primary').fetch(
-            new Request(this.env.DCE_MCP_GATEWAY_ORIGIN+'/internal/tpn-status',{method:'POST',headers:{authorization:auth}}));
+          const checkAccess=()=>this.checkAccess(request);
           const status=await checkAccess();
           if(status.status===401)return json({error:'invalid_token'},401);
           const verified=status.ok?await status.json():null;
@@ -230,18 +310,25 @@ export class CodasDceJournal extends DurableObject{
           if(operation!==null&&(!desktopEnabled(this.env)||verified.desktopClient!==true))return json({error:'desktop_grant_required'},403);
           const plugin=connectorEnabled(this.env)&&verified.connectorClient===true&&verified.desktopClient===false&&operation===null;
           if(connectorEnabled(this.env)&&operation===null&&!plugin)return json({error:'tpn_client_required'},403);
-          // A group can spend more time in flight. Recheck the original
-          // connector grant immediately before releasing any collected text.
+          // Recheck the same grant family and client type after a wait,
+          // and once more before releasing collected file contents.
           const beforeRelease=async()=>{
             const start=Date.now();
-            const response=await checkAccess();
+            const response=await checkAccess().catch(()=>null);
+            if(!response)return json({error:'authorization_unavailable'},503);
             if(response.status===401)return json({error:'invalid_token'},401);
             const next=response.ok?await response.json():null;
             if(next?.active!==true||next.affinity!==verified.affinity||
-               next.connectorClient!==true||next.desktopClient!==false)return json({error:'authorization_unavailable'},503);
+               next.connectorClient!==verified.connectorClient||next.desktopClient!==verified.desktopClient)return json({error:'authorization_unavailable'},503);
             elapsed+=Date.now()-start;
             return null;
           };
+          const target=checked.headers.get('x-dce-handoff');
+          if(plugin&&isNodeId(target)){
+            // Never start the short-lived operation clock before the join.
+            const error=await this.waitForHandoff(checked,target,beforeRelease);
+            if(error)return error;
+          }
           const result=await this.probes.probe(checked,()=>this.wss.dispatch(checked),plugin,beforeRelease);
           if(result.headers.get('x-tpn-direct')==='1'){
             result.headers.set('x-tpn-oauth-ms',String(elapsed));
@@ -250,6 +337,21 @@ export class CodasDceJournal extends DurableObject{
           return result;
         }
         if(pathname==='/tpn-checked-dispatch')return json({error:'authorization_unavailable'},503);
+        if(this.handoff&&request.headers.get('x-dce-handoff')==='core'){
+          const recheck=async()=>{
+            const response=await this.checkAccess(request);
+            if(response.status===401)return json({error:'invalid_token'},401);
+            const next=response.ok?await response.json():null;
+            if(next?.active!==true||next.connectorClient!==true||next.desktopClient!==false||
+                next.affinity!==request.headers.get('x-tpn-affinity'))return json({error:'authorization_unavailable'},503);
+            return null;
+          };
+          return await dispatchCoreRead(request,{
+            admit:timing=>this.waitForHandoff(request,'core',recheck,timing),
+            dispatch:read=>this.wss.dispatch(read),
+            report:(reason,attempt)=>console.log(JSON.stringify({event:'dce_core_read_refusal',reason,attempt}))
+          });
+        }
         if(this.probes)return await this.probes.probe(request,()=>this.wss.dispatch(request));
         return await this.wss.dispatch(request);
       }
@@ -285,7 +387,10 @@ export class CodasDceJournal extends DurableObject{
         if(changed)this.ctx.storage.sql.exec('INSERT INTO dce_state(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',JSON.stringify(r.state));
         return r.result;
       });
+      if(this.handoff&&action==='verify-state'&&result===true)
+        this.verifiedCore(this.memberSocket(actor),payload.observedEpoch);
       if(changed){
+        if(action==='acquire'||action==='recover-revision')this.handoff?.acquired(result.epoch);
         if(action==='renew')this.notify('lease',result);
         else this.notify(action==='ack'?'presence':'authority');
       }
@@ -361,18 +466,31 @@ export default{async fetch(request,env,ctx){
           const localCheck=tpn&&(operation||connectorEnabled(env)&&call||probeName(prepared?.legacy??payload)||call?.name==='read');
           const headers=new Headers(prepared?.headers??request.headers);
           headers.delete('x-tpn-affinity');
+          headers.delete('x-dce-handoff');
+          const hint=connectorEnabled(env)&&!operation&&handoffHint(rpc,call);
           if(operation)headers.set('x-codas-operation',request.headers.get('x-codas-operation'));
           if(localCheck){
+            if(isNodeId(hint))headers.set('x-dce-handoff',hint);
             headers.set('authorization',auth);
           }else{
             const status=await env.DCE_OAUTH_AUTHORITY.getByName('codas-dce-oauth-primary').fetch(new Request(u.origin+(tpn?'/internal/tpn-status':'/oauth/token-status'),{method:'POST',headers:{authorization:auth}}));
             if(status.status===401)return unauthorized(true);
             const verified=status.ok?await status.json():null;
             if(verified?.active!==true)return trace('authorization_unavailable',json({error:'authorization_unavailable'},503));
-            if(tpn&&/^[a-f0-9]{64}$/.test(verified.affinity))headers.set('x-tpn-affinity',verified.affinity);
+            if(tpn&&/^[a-f0-9]{64}$/.test(verified.affinity)){
+              headers.set('x-tpn-affinity',verified.affinity);
+              if(hint==='core'&&verified.connectorClient===true&&verified.desktopClient===false)
+                headers.set('x-dce-handoff','core');
+            }
           }
-          try{let response=await env.DCE_JOURNAL.getByName('codas-dce-v2-primary').fetch(new Request(localCheck?'https://dce.internal/tpn-checked-dispatch':'https://dce.internal/wss-dispatch',{method:'POST',headers,body:prepared?JSON.stringify(prepared.legacy):bytes,duplex:'half'}));
-            if(localCheck&&response.status===401)return unauthorized(true);
+          try{let response=await env.DCE_JOURNAL.getByName('codas-dce-v2-primary').fetch(new Request(localCheck?'https://dce.internal/tpn-checked-dispatch':'https://dce.internal/wss-dispatch',{method:'POST',headers,body:prepared?JSON.stringify(prepared.legacy):bytes,duplex:'half',signal:request.signal}));
+            if((localCheck||headers.has('x-dce-handoff'))&&response.status===401)return unauthorized(true);
+            const busy=localCheck&&!operation&&response.headers.get('x-dce-not-sent')==='target_busy';
+            if((hint||busy)&&response.status===503){
+              const error=handoffToolError(rpc,response);
+              if(error)return trace(busy?'tpn_busy':response.headers.has('x-dce-not-sent')?'handoff_not_sent':'core_read_unavailable',
+                modern?await modernMcpResponse(payload,error):error);
+            }
             const direct=localCheck&&response.headers.get('x-tpn-direct')==='1';
             if(direct){
               const reply=await response.json();
@@ -445,7 +563,7 @@ export default{async fetch(request,env,ctx){
     try{return await env.DCE_JOURNAL.getByName('codas-dce-v2-primary').fetch(new Request('https://dce.internal/workspace-owner-member',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({actor,verifier,action,payload:body.payload})}));}
     catch{return json({error:'owner_authority_unavailable'},503);}
   }
-  if(connect){try{return await env.DCE_JOURNAL.getByName('codas-dce-v2-primary').fetch(new Request('https://dce.internal/wss-connect',{headers:{upgrade:'websocket','x-dce-internal-node':actor,'x-dce-internal-verifier':verifier}}));}catch{return json({error:'connection_unavailable'},503);}}
+  if(connect){try{return await env.DCE_JOURNAL.getByName('codas-dce-v2-primary').fetch(new Request('https://dce.internal/wss-connect',{headers:{upgrade:'websocket','x-dce-internal-node':actor,'x-dce-internal-verifier':verifier,'x-dce-internal-refresh':request.headers.get('x-codas-lease-refresh')==='1'?'1':'0'}}));}catch{return json({error:'connection_unavailable'},503);}}
   let body;try{body=await boundedBody(request,['bootstrap','begin-revision'].includes(action)?330000:4096);}catch{return json({error:'invalid_request'},400);}
   if(!body||typeof body!=='object'||Array.isArray(body))return json({error:'invalid_request'},400);
   const payload=body.payload??{};if(!payload||typeof payload!=='object'||Array.isArray(payload))return json({error:'invalid_request'},400);

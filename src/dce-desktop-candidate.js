@@ -18,7 +18,7 @@ import {loadPublicMcpAccessFromFile} from './dce-public-mcp-access.js';
 import {readDceViewInputs,projectDceNetworkView} from './dce-member-presence.js';
 import {DCE_WORKSPACE_PROFILE} from './dce-workspace-tools.js';
 import {isDeviceListTool} from './mcp-device-tools.js';
-import {createDceWorkspaceToolPolicy} from './dce-workspace-tool-policy.js';
+import {createDceWorkspaceToolPolicy,desktopCommandError} from './dce-workspace-tool-policy.js';
 import {verifyWorkspaceGrant,workspaceGrantDigest} from './dce-workspace-grant.js';
 import {currentOwnerAuthorization} from './dce-owner-authorization.js';
 import {openDceTargetExecutor} from './dce-target-executor.js';
@@ -139,7 +139,20 @@ export async function startDceDesktopCandidate({directory,verifyPrivateDirectory
   const replica=createDceLocalReplica({directory,identity,ownerPublicKey,localPrivateKey:privateKey,verifyPrivateDirectory});
   let enabled=true,backendReady=!execution,transportReady=!sharedWss,transport;
   let lease=null,ownerView=null,ownerVersion=0,retryAt=0,failures=0;
-  const client={nodeId,async request(action,payload,packet){
+  const client={nodeId,
+    get refreshLease(){
+      const send=transportReady&&transport?.refreshLease;
+      if(typeof send!=='function')return;
+      const link=transport;
+      return async payload=>{
+        const next=await send(payload);
+        if(next&&transportReady&&transport===link&&lease?.epoch===next.epoch&&
+           lease.leader===nodeId&&lease.expiresAt<next.expiresAt&&next.expiresAt<=clock()+35000)
+          lease.expiresAt=next.expiresAt;
+        return next;
+      };
+    },
+    async request(action,payload,packet){
     if(transportReady&&!packet&&(action==='status'||action==='verify-state')){
       const result=transport?.controlRead?.(action,payload);
       if(result!==undefined){
@@ -170,11 +183,12 @@ export async function startDceDesktopCandidate({directory,verifyPrivateDirectory
       return backendReady=intact&&await localRouter.checkBackend()===true&&consent()&&transportReady;
     }catch{return backendReady=false;}
   };
-  const baseSupervisor=createDceNodeSupervisor({identity,client,replica,floor,clock,localConsent:consent,runtimeReady:()=>enabled&&backendReady,renewWithinMs:18000});
+  const baseSupervisor=createDceNodeSupervisor({identity,client,replica,floor,clock,localConsent:consent,runtimeReady:()=>enabled&&backendReady,renewWithinMs:20500});
   function nextCheckAt(role){
     if(retryAt)return retryAt;
     if(!transportReady||!lease||!Number.isSafeInteger(lease.expiresAt))return;
-    if(role==='core'&&lease.leader===nodeId)return lease.expiresAt-17500;
+    if(role==='core'&&lease.leader===nodeId)
+      return lease.expiresAt-(typeof transport?.refreshLease==='function'?20000:17500);
     if(role==='candidate'&&lease.leader!==nodeId)return lease.expiresAt+50;
   }
   function onChange(event){
@@ -245,6 +259,8 @@ export async function startDceDesktopCandidate({directory,verifyPrivateDirectory
       const authorizePublic=async token=>{try{if(!consent()||!transportReady)return false;await publicConfig.dcePublicAccess.authorize(token);return consent()&&transportReady;}catch{return false;}};
       const prepareLocal=async payload=>{
         if(await checkBackend()!==true)return null;
+        const refusal=desktopCommandError(payload);
+        if(refusal)return async()=>refusal;
         const token=await localRouter.accessToken();if(typeof token!=='string'||!token||/\s/.test(token))return null;
         // Personal context reads are resolved only against the approved, hash-pinned catalog.
         if(directEnabled&&payload.params?.name==='read'&&payload.params.arguments.path.startsWith('~/')){
@@ -380,5 +396,17 @@ export async function startDceDesktopCandidate({directory,verifyPrivateDirectory
     return digest;
   }
   let stopping;
-  return Object.freeze({readNetworkView,readDisplayView,currentOwnerDigest,status(){const s=service.status(),coreRunning=consent()&&backendReady&&transportReady&&s.mayServe===true;return {mode:'dce',networkId,nodeId,coreRunning,coreRole:coreRunning?'core':enabled&&s.role!=='core'?s.role:'recovering',candidateRunning:enabled,executionEnabled:execution&&coreRunning,...(sharedWss?{transport:'WSS',transportConnected:transportReady}:{}),...(remoteMode?{remoteTaskReady:enabled&&transportReady&&backendReady&&workspaceGrant.expiresAt>clock()}:{}),...(coreRunning?{coreEpoch:s.epoch}:{})};},stop(){if(stopping)return stopping;enabled=false;transportReady=false;generation++;display=null;stopping=(async()=>{try{await transport?.stop();}finally{try{await service.stop();}finally{await targetExecutor?.close();}}})();return stopping;}});
+  return Object.freeze({readNetworkView,readDisplayView,currentOwnerDigest,status(){const s=service.status(),coreRunning=consent()&&backendReady&&transportReady&&s.mayServe===true;return {mode:'dce',networkId,nodeId,coreRunning,coreRole:coreRunning?'core':enabled&&s.role!=='core'?s.role:'recovering',candidateRunning:enabled,executionEnabled:execution&&coreRunning,...(sharedWss?{transport:'WSS',transportConnected:transportReady}:{}),...(remoteMode?{remoteTaskReady:enabled&&transportReady&&backendReady&&workspaceGrant.expiresAt>clock()}:{}),...(coreRunning?{coreEpoch:s.epoch}:{})};},stop(){
+    if(stopping)return stopping;
+    enabled=false;transportReady=false;generation++;display=null;
+    const retire=sharedWss?baseSupervisor.stop():undefined;
+    stopping=(async()=>{
+      try{await transport?.stop();}
+      finally{try{await service.stop();}finally{await targetExecutor?.close();}}
+      // Only after a successful local shutdown. A normal disconnect never
+      // reaches this path, and the authority still checks the original claim.
+      await retire?.();
+    })();
+    return stopping;
+  }});
 }

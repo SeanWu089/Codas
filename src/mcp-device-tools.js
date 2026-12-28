@@ -6,7 +6,7 @@ export const CODAS_DEVICE_TOOL = "codas_list_devices";
 export const isDeviceListTool = name => name === CODAS_DEVICE_TOOL;
 const DEVICE_TOOL = {
   name: CODAS_DEVICE_TOOL,
-  description: "Discover the user's registered Codas devices and their current routing readiness. DCE includes network members without execution routes. Presence and Core eligibility do not grant workspace access. Use this before choosing a computer when the user has not specified one; ask the user when more than one candidate fits. Workspace operations still require target authorization.",
+  description: "Discover registered Codas devices. In DCE, executionRouteRegistered describes the Core's local registry. A false value leaves direct execution unverified. Presence and Core eligibility do not grant workspace access. Check the selected target with an authorized open_workspace and a supported command. Ask the user when more than one candidate fits.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }
 };

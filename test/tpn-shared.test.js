@@ -4,6 +4,51 @@ import {randomUUID} from 'node:crypto';
 import {resolveTpnGrant} from '../src/tpn-grant.js';
 import {tpnBroker} from '../src/tpn-broker.js';
 import {workspaceLiteTools} from '../src/dce-workspace-tools.js';
+import {dceDeviceSnapshot} from '../src/mcp-device-tools.js';
+import {tpnTarget} from '../src/tpn-target.js';
+import {desktopCommandError} from '../src/dce-workspace-tool-policy.js';
+
+test('the Core registry cannot grant or rule out a direct desktop command',async()=>{
+  const core={id:'C',name:'Core',platform:'darwin',presence:'online',eligible:true};
+  const pc={...core,id:'P',name:'PC',platform:'win32'};
+  const view=dceDeviceSnapshot({localDeviceId:'C',catalog:{list:()=>[core]},devices:new Map()},true,
+    {version:1,coreId:'C',localId:'C',epoch:1,devices:[core,pc]});
+  assert.equal(view.devices.find(d=>d.id==='P').executionRouteRegistered,false);
+  let state={nodeId:'P'},grant=null,executed=0;
+  const journal=new Map();
+  const target=tpnTarget({node:'P',live:()=>true,desktop:true,authorize:()=>true,observe:()=>{},
+    prepare:rpc=>async()=>{
+      const refusal=desktopCommandError(rpc,'win32',{});
+      if(refusal)return refusal;
+      const sc=rpc.params.name==='open_workspace'?{workspace_id:'fixture'}:{result:'ok',exit_code:0};
+      executed++;
+      return {jsonrpc:'2.0',id:rpc.id,result:{content:[],structuredContent:sc}};
+    }});
+  const socket={deserializeAttachment:()=>state,serializeAttachment:s=>{state=s;},
+    send:raw=>target.receive(JSON.parse(raw)).then(reply=>broker.receive(socket,JSON.parse(reply)))};
+  const broker=tpnBroker({core:()=>({nodeId:'C',epoch:1}),socketFor:id=>id==='P'?socket:null,
+    grantFor:()=>grant,journal:{lookup:k=>journal.get(k),reserve:async()=>({finish:()=>{}}),
+      bind:(k,node,digest)=>{journal.set(k,{node,digest});return true;}}});
+  broker.receive(socket,JSON.parse(target.join));
+  const call=(name,args)=>broker.probe(new Request('https://fixture.test',{method:'POST',
+    headers:{authorization:'Bearer fixture','x-tpn-affinity':'a'.repeat(64)},
+    body:JSON.stringify({jsonrpc:'2.0',id:randomUUID(),method:'tools/call',params:{name,arguments:args}})}),
+    ()=>assert.fail('unexpected relay'),true);
+  const open=()=>call('open_workspace',{device_id:'P',path:'C:\\fixture'});
+  assert.equal((await open()).status,403);
+  grant='1'.repeat(64);
+  const {workspace_id}= (await (await open()).json()).result.structuredContent;
+  const exec=cmd=>call('exec_command',{workspace_id,cmd});
+  const refused=(await (await exec('echo a\necho b')).json()).result;
+  assert.equal(refused.isError,true);
+  assert.equal(executed,1);
+  const passed=(await (await exec('echo a && echo b')).json()).result.structuredContent;
+  assert.equal(passed.tpn_route,'direct');
+  assert.equal(passed.exit_code,0);
+  grant=null;
+  assert.equal((await exec('echo a')).status,403);
+  assert.equal(executed,2);
+});
 
 test('signed scope needs independent, live pin and cannot replace a V2 decision',()=>{
   const digest='1'.repeat(64),signed={nodeId:'member',signedDigest:digest};
@@ -77,6 +122,8 @@ test('connector reports reservation inside total time and keeps local workspace 
   }
   const guidance=await open();
   assert.match(guidance,/independent read-only checks/);
+  assert.match(guidance,/cmd\.exe.*one line/);
+  assert.match(guidance,/Android.*one supported action/);
   assert.match(guidance,/Prefer read for one file/);
   assert.equal(await open(guidance),guidance);
   assert.equal(await open('Keep local guidance.'),'Keep local guidance.\n'+guidance);

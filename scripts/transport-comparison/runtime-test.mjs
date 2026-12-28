@@ -29,7 +29,7 @@ const modern=(method,params={},token=publicToken,overrides={})=>mf.dispatchFetch
 const upgrade=(id,headers=deviceHeaders(id))=>mf.dispatchFetch(domain+'/v2/connect',{headers:{...headers,upgrade:'websocket'}});
 async function connect(id){
   const response=await upgrade(id);assert.equal(response.status,101,`upgrade ${response.status}`);const ws=response.webSocket;assert.ok(ws);sockets.push(ws);
-  const ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('ready timed out')),5000);ws.addEventListener('message',event=>{const m=parseWssMessage(event.data);if(m.type==='ready'){clearTimeout(timer);resolve();return;}if(m.type!=='request')return;hits.push({node:id,epoch:m.route.epoch});assert.equal(m.route.nodeId,id);assert.equal(m.headers['x-untrusted'],undefined);const rpc=JSON.parse(decodeWssBody(m.body));assert.equal(rpc.method,'tools/call');assert.equal(rpc.params.name,'codas_dce_status');const data={node:id,epoch:m.route.epoch};const translated=rpc.id===99;if(translated){assert.equal(m.headers['mcp-protocol-version'],'2025-11-25');assert.equal(rpc.params._meta,undefined);assert.equal(m.headers['mcp-name'],undefined);}const result=translated?{jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:'x'.repeat(77075)}],structuredContent:data}}:data;const sse=translated&&m.route.epoch===2;ws.send(encodeWssMessage({type:'result',id:m.id,route:m.route,response:{status:200,headers:{'content-type':sse?'text/event-stream':'application/json','set-cookie':'not-forwarded'},body:Buffer.from(sse?'data: '+JSON.stringify(result)+'\n\n':JSON.stringify(result)).toString('base64')}}));});});
+  const ready=new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('ready timed out')),5000);ws.addEventListener('message',event=>{if(event.data==='pong')return;const m=parseWssMessage(event.data);if(m.type==='ready'){clearTimeout(timer);resolve();return;}if(m.type!=='request')return;hits.push({node:id,epoch:m.route.epoch});assert.equal(m.route.nodeId,id);assert.equal(m.headers['x-untrusted'],undefined);const rpc=JSON.parse(decodeWssBody(m.body));assert.equal(rpc.method,'tools/call');assert.equal(rpc.params.name,'codas_dce_status');const data={node:id,epoch:m.route.epoch};const translated=rpc.id===99;if(translated){assert.equal(m.headers['mcp-protocol-version'],'2025-11-25');assert.equal(rpc.params._meta,undefined);assert.equal(m.headers['mcp-name'],undefined);}const result=translated?{jsonrpc:'2.0',id:rpc.id,result:{content:[{type:'text',text:'x'.repeat(77075)}],structuredContent:data}}:data;const sse=translated&&m.route.epoch===2;ws.send(encodeWssMessage({type:'result',id:m.id,route:m.route,response:{status:200,headers:{'content-type':sse?'text/event-stream':'application/json','set-cookie':'not-forwarded'},body:Buffer.from(sse?'data: '+JSON.stringify(result)+'\n\n':JSON.stringify(result)).toString('base64')}}));});});
   ws.accept();await ready;return ws;
 }
 try{
@@ -57,6 +57,27 @@ try{
   const state=await action(a,'status');const coord={networkId:net.networkId,ownerId:net.ownerId,revision:1,digest:state.latest.digest};
   assert.equal((await upgrade(b)).status,403);for(const id of ids)assert.equal(await action(id,'ack',{...coord,durable:true}),true);
   let sa=await connect(a),sb=await connect(b);
+  if(process.env.CODAS_TEST_STALE_SOCKET==='1'){
+    let pongs=0;
+    sb.addEventListener('message',e=>{if(e.data==='pong')pongs++;});
+    let ended=false;sa.addEventListener('close',()=>{ended=true;});
+    sa.send('ping');sb.send('ping');
+    await delay(250);
+    assert.equal(pongs,1);
+    assert.equal((await upgrade(a)).status,409);
+    await mf.unsafeEvictDurableObject('dce-wss-fixture','CodasDceJournal',{name:'codas-dce-v2-primary',webSockets:'hibernate'});
+    for(let i=0;i<4;i++){await delay(11500);sb.send('ping');}
+    await delay(250);
+    assert.equal(pongs,5);
+    assert.equal((await upgrade(a,{...deviceHeaders(b),'x-codassol-installation-id':a})).status,401);
+    assert.equal((await upgrade(b)).status,409);
+    assert(!ended);
+    sa=await connect(a);
+    for(let i=0;i<60&&!ended;i++)await delay(20);
+    assert(ended,'stale peer must close');
+    assert.equal((await upgrade(a)).status,409);
+    console.log('Verified idle predecessor retired, rejoin through hibernation and active peer preserved');
+  }
   assert.equal((await upgrade(a)).status,409);const invalid=await call('bad');assert.equal(invalid.status,401);assert.match(invalid.headers.get('www-authenticate'),/error="invalid_token"/);assert.ok(invalid.headers.get('www-authenticate').includes(domain+'/.well-known/oauth-protected-resource'));assert.equal(hits.length,0);assert.equal((await call()).status,503);
   for(const method of ['GET','DELETE']){const unsupported=await mf.dispatchFetch(domain+'/mcp',{method});assert.equal(unsupported.status,405);assert.equal(unsupported.headers.get('allow'),'POST');}
   const acquire=async(id,epoch)=>action(id,'acquire',{...coord,observedEpoch:epoch});

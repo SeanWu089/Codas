@@ -28,11 +28,40 @@ export function createDceNodeSupervisor({identity,client,replica,floor,localCons
     const manifest=dceLedgerManifest(ledger);if(manifest.networkId!==identity.networkId||manifest.ownerId!==identity.ownerId||manifest.revision!==m.revision||manifest.digest!==m.digest)throw Error('Replica mismatch');
     return {ledger,coords:coordinates(m),eligible:manifest.eligible.includes(identity.nodeId)};
   }
+  // A steady Core can renew against one exact, authenticated journal
+  // transaction. Never use the shortcut for acquisition, recovery, a
+  // revision barrier, or an adapter without an independently readable floor.
+  async function refresh(current,previous,send){
+    const unchanged=()=>active===current&&claim===previous&&canAdmit();
+    const local=await floor.load();
+    if(!unchanged()||local?.networkId!==identity.networkId||local.ownerId!==identity.ownerId||
+       local.nodeId!==identity.nodeId||local.epoch!==current.epoch||
+       local.revision!==current.revision||local.digest!==current.digest)return false;
+    const manifest=dceLedgerManifest(await replica.load(current.revision,current.digest));
+    if(!unchanged()||manifest.networkId!==identity.networkId||manifest.ownerId!==identity.ownerId||
+       manifest.revision!==current.revision||manifest.digest!==current.digest||
+       !manifest.eligible.includes(identity.nodeId))return false;
+    const updated=await send({...coordinates(current),observedEpoch:current.epoch,claim:{...previous}});
+    if(!unchanged()||!claimShape(updated)||!sameLease(previous,updated)||
+       updated.expiresAt<=previous.expiresAt||updated.expiresAt>clock()+35000)return false;
+    claim=updated;
+    return true;
+  }
   async function step(){
     if(closed||busy)return blocked('supervisor-unavailable');busy=true;
     let completed=false;
     try{
       if(!concurrentRequestAdmission||!canAdmit())active=null;
+      if(active&&claim.expiresAt-clock()<=renewWithinMs){
+        const send=client.refreshLease;
+        if(typeof send==='function'){
+          const current=active;
+          if(!await refresh(current,claim,send))return blocked('renewal-refused');
+          if(closed||active!==current||!canAdmit())return blocked('renewal-invalidated');
+          completed=true;
+          return {role:'core',reason:'verified-live-lease',epoch:current.epoch,mayContend:false,mayServe:true};
+        }
+      }
       let s=await readStatus();if(claim&&!matches(s,claim))claim=null;
       if(active&&(!claim||s.pending||s.epoch!==active.epoch||s.latest?.revision!==active.revision||s.latest?.digest!==active.digest))active=null;
       let data=await sync(s);
@@ -67,6 +96,11 @@ export function createDceNodeSupervisor({identity,client,replica,floor,localCons
       let verified=matches(s,claim)&&await request('verify-state',{...data.coords,observedEpoch:s.epoch,claim})===true;
       let role=classifyDceNode({identity,ledger:data.ledger,status:s,observedEpoch:s.epoch,durableState:true,localConsent:ready(),runtimeReady:ready(),claimVerified:verified,now:clock()});
       if(role.mayContend){if(!ready())return blocked('local-not-ready');const acquired=await request('acquire',{...data.coords,observedEpoch:s.epoch});if(!claimShape(acquired))return blocked('lease-contended');claim=acquired;s=await readStatus();verified=matches(s,claim)&&await request('verify-state',{...data.coords,observedEpoch:s.epoch,claim})===true;role=classifyDceNode({identity,ledger:data.ledger,status:s,observedEpoch:s.epoch,durableState:true,localConsent:ready(),runtimeReady:ready(),claimVerified:verified,now:clock()});}
+      // A lost acknowledgement can leave our local expiry behind. Only a
+      // fresh status plus proof of the very same claim can reconcile it.
+      if(role.mayServe&&verified&&claim&&s.epoch===claim.epoch&&s.leaderNodeId===identity.nodeId&&
+         Number.isSafeInteger(s.leaseExpiresAt)&&s.leaseExpiresAt>claim.expiresAt&&s.leaseExpiresAt<=clock()+35000)
+        claim={...claim,expiresAt:s.leaseExpiresAt};
       if(role.mayServe&&claim.expiresAt-clock()<=renewWithinMs){const renewed=await request('renew',{claim});if(!claimShape(renewed)||renewed.epoch!==claim.epoch||renewed.fencingToken!==claim.fencingToken)return blocked('renewal-refused');claim=renewed;}
       if(role.mayServe&&ready()&&matches(s,claim)&&!closed){
         // Retain object identity only for the same verified coordinates.
@@ -122,5 +156,18 @@ export function createDceNodeSupervisor({identity,client,replica,floor,localCons
     const node=snapshot.ledger.nodes.find(n=>!n.revoked&&timingSafeEqual(Buffer.from(n.credentialHash),Buffer.from(hash)));
     if(!node)return {mode:'denied'};
     return {mode:'member',networkId:snapshot.networkId,ownerId:snapshot.ownerId,deviceId:node.nodeId,coreNodeId:identity.nodeId,coreEpoch:snapshot.epoch,revision:snapshot.revision,digest:snapshot.digest,executionEnabled:false};
-  },stop(){closed=true;active=null;claim=null;}});
+  },stop(){
+    // Clear admission synchronously. Only an explicitly stopping desktop
+    // consumes the one-shot closure, after it has drained all local work.
+    // An interrupted connection or a failed fence must rely on lease expiry.
+    let retiring=!closed&&active&&claim?.epoch===active.epoch?claim:null;
+    closed=true;active=null;claim=null;
+    if(!retiring)return;
+    return async()=>{
+      const lease=retiring;retiring=null;
+      if(busy||!claimShape(lease))return false;
+      try{return await request('release',{claim:lease})===true;}
+      catch{return false;} // A lost acknowledgement must never cause a retry.
+    };
+  }});
 }

@@ -21,7 +21,9 @@ export function createDceHttpClient({endpoint,nodeId,secret,allowLoopbackHttp=fa
     if(Date.now()<limitedUntil)throw Error('DCE authority rate limited');
     const attempts=reads.has(action)?readAttempts:1;
     const body=JSON.stringify({payload,...(packet?{packet}:{})});
-    const deadline=performance.now()+timeoutMs;
+    // Voluntary handoff is best effort. Never pin native shutdown to the
+    // longer read timeout or retry after an ambiguous release.
+    const deadline=performance.now()+(action==='release'?Math.min(2000,timeoutMs):timeoutMs);
     for(let i=0;i<attempts;i++){
       const remaining=Math.floor(deadline-performance.now());
       if(remaining<1)throw Error('DCE request deadline exceeded');

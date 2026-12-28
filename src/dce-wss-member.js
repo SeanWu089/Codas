@@ -17,6 +17,35 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
   let stopped=false,socket=null,job=null,remotePending=null;const isActive=()=>!stopped&&active();
   let reader=null,limitedUntil=0;
   const reads=new Map();
+  // The server explicitly negotiates this one mutation. Keep its replies
+  // separate from read-only control IDs and pin each request to one socket.
+  let renewalSocket=null,renewal=null;
+  function renewer(){
+    const ws=renewalSocket;
+    if(!ws||ws!==reader||ws!==socket||!isActive())return;
+    return payload=>new Promise((resolve,reject)=>{
+      const {claim}=payload;
+      const remaining=claim.expiresAt-clock();
+      if(renewal||!isActive()||ws!==reader||ws!==socket||ws!==renewalSocket||
+         ws.readyState!==WebSocket.OPEN||ws.bufferedAmount>WSS_MAX_FRAME||
+         !Number.isSafeInteger(remaining)||remaining<=0)throw Error('Renewal unavailable');
+      const id=randomUUID();
+      const finish=reply=>{
+        if(renewal?.id!==id)return;
+        renewal=null;clearTimeout(timer);
+        if(isActive()&&ws===renewalSocket&&ws===socket&&ws.readyState===WebSocket.OPEN&&
+            reply?.ok===true&&reply.epoch===claim.epoch&&Number.isSafeInteger(reply.expiresAt)&&
+            reply.expiresAt>claim.expiresAt&&reply.expiresAt<=clock()+35000)
+          resolve({...claim,expiresAt:reply.expiresAt});
+        else reject(Error('Renewal unconfirmed'));
+      };
+      // Fail closed on lost replies. The supervisor must read the authority
+      // again before serving. Never replay a write or tear down a TPN reply.
+      const timer=setTimeout(()=>finish(),Math.min(6000,remaining));
+      renewal={ws,id,finish};
+      try{ws.send(encodeWssMessage({type:'lease-refresh',id,payload}));}catch{finish();}
+    });
+  }
   // undefined means no negotiated channel. Once sent, never retry over HTTP.
   function controlRead(action,payload={}){
     const ws=reader;
@@ -31,7 +60,12 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
         if(reader===ws&&isActive()&&msg?.ok===true&&Object.hasOwn(msg,'result'))resolve(msg.result);
         else reject(Error('Control unavailable'));
       };
-      const timer=setTimeout(()=>{finish();if(reader===ws)ws.terminate();},4000);
+      const timer=setTimeout(()=>{
+        // A display timeout must not interrupt a command on the same link.
+        // Removing this ID discards late replies. Authority reads still fence.
+        finish();
+        if(action!=='snapshot'&&reader===ws)ws.terminate();
+      },4000);
       reads.set(id,finish);
       try{ws.send(encodeWssMessage({type:'control-read',id,action,payload}));}catch{finish();}
     });
@@ -94,7 +128,7 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
     while(isActive()){
       await new Promise(resolve=>{
         let ws;
-        try{ws=openSocket(url,{headers:{authorization:'Bearer '+secret,'x-codassol-installation-id':nodeId},agent,handshakeTimeout:8000,maxPayload:WSS_MAX_FRAME,perMessageDeflate:false,followRedirects:false});}
+        try{ws=openSocket(url,{headers:{authorization:'Bearer '+secret,'x-codassol-installation-id':nodeId,'x-codas-lease-refresh':'1'},agent,handshakeTimeout:8000,maxPayload:WSS_MAX_FRAME,perMessageDeflate:false,followRedirects:false});}
         catch{onState('disconnected');resolve();return;}
         socket=ws;let ready=false,lastPong=clock();const seen=new Set();
         // The HTTP upgrade and the application-level ready frame are distinct.
@@ -114,8 +148,12 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
         const sessionLive=()=>ready&&isActive()&&socket===ws&&ws.readyState===WebSocket.OPEN;
         const direct=tpnReceiverFactory?.(sessionLive);
         const receiveTarget=targetReceiverFactory?.(()=>ready&&isActive()&&socket===ws&&ws.readyState===WebSocket.OPEN);
-        ws.on('message',(data,binary)=>{try{if(socket!==ws||!isActive()||ws.readyState!==WebSocket.OPEN)return;if(binary)throw Error('binary');if(data.toString()==='pong'){lastPong=clock();return;}const msg=parseWssMessage(data.toString());if(msg.type==='ready'&&msg.version===1&&!ready){clearTimeout(deadline);clearTimeout(afterOpen);ready=true;lastPong=clock();attempt=0;if(msg.controlReads===1)reader=ws;ws.send('ping');if(direct)ws.send(direct.join);onState('connected');return;}if(!ready)return;
+        ws.on('message',(data,binary)=>{try{if(socket!==ws||!isActive()||ws.readyState!==WebSocket.OPEN)return;if(binary)throw Error('binary');if(data.toString()==='pong'){lastPong=clock();return;}const msg=parseWssMessage(data.toString());if(msg.type==='ready'&&msg.version===1&&!ready){clearTimeout(deadline);clearTimeout(afterOpen);ready=true;lastPong=clock();attempt=0;if(msg.controlReads===1)reader=ws;if(reader===ws&&msg.leaseRefresh===1)renewalSocket=ws;ws.send('ping');if(direct)ws.send(direct.join);onState('connected');return;}if(!ready)return;
           if(msg.type==='control-change'){if(reader===ws&&sessionLive())onChange(msg);return;}
+          if(msg.type==='lease-result'){
+            if(renewal?.ws===ws&&renewal.id===msg.id)renewal.finish(msg);
+            return;
+          }
           if(msg.type==='control-result'){reads.get(msg.id)?.(msg);return;}
           if(msg.type==='tpn-call'){
             if(direct&&sessionLive())void direct.receive(msg).then(reply=>{
@@ -130,11 +168,13 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
           if(error?.message==='Unexpected server response: 429')limitedUntil=clock()+60000;
         });
         ws.once('close',()=>{
+          if(renewalSocket===ws)renewalSocket=null;
+          if(renewal?.ws===ws)renewal.finish();
           if(reader===ws){reader=null;for(const finish of reads.values())finish();}
           clearInterval(keepalive);clearTimeout(deadline);clearTimeout(afterOpen);if(job?.ws===ws)job.controller.abort();if(remotePending?.ws===ws)finishRemote({state:'uncertain'});if(socket===ws)socket=null;onState('disconnected');resolve();});
       });
       if(isActive())await delay(Math.max(limitedUntil-clock(),Math.min(30000,250*2**Math.min(attempt++,7)))+Math.floor(Math.random()*200),undefined,{signal:shutdown.signal}).catch(error=>{if(!shutdown.signal.aborted)throw error;});
     }
   })();
-  return {controlRead,dispatchRemote,async stop(){stopped=true;shutdown.abort();job?.controller.abort();finishRemote({state:'uncertain'});socket?.terminate();await done;agent?.destroy();}};
+  return {controlRead,dispatchRemote,get refreshLease(){return renewer();},async stop(){stopped=true;shutdown.abort();job?.controller.abort();finishRemote({state:'uncertain'});socket?.terminate();await done;agent?.destroy();}};
 }

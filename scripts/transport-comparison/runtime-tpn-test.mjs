@@ -47,6 +47,12 @@ Object.assign(bindings,{
   DCE_TPN_CLIENT:'desktop-v1',DCE_TPN_CONNECTOR:'plugin-v1',DCE_TPN_PROBE_HOST:new URL(domain).hostname,
   DCE_TPN_SIGNED_GRANT_PINS:JSON.stringify(signedPins)
 });
+if(process.env.CODAS_TEST_HANDOFF==='1')bindings.FIXTURE_HANDOFF='1';
+// Match deployed coexistence and compare against direct-only routing.
+const legacy=process.env.CODAS_RELAY_OFF!=='1';
+const stress=process.env.CODAS_LEASE_STRESS==='1';
+const refresh=stress||process.env.CODAS_LEASE_REFRESH==='1';
+if(legacy)bindings.DCE_REMOTE_TASK_MODE='remote-workspace-v1';
 const mf=new Miniflare(convertV4MiniflareOptions(options));
 const deviceHeaders=id=>({authorization:'Bearer '+secrets[id],'x-codassol-installation-id':id});
 const action=async(id,name,payload={},p)=>{const r=await mf.dispatchFetch(domain+'/v2/'+name,{method:'POST',headers:{...deviceHeaders(id),'content-type':'application/json'},body:JSON.stringify({payload,...(p?{packet:p}:{})})});assert.equal(r.status,200,name+' '+await r.clone().text());return (await r.json()).result;};
@@ -54,6 +60,7 @@ const call=(token=publicToken,body='{"jsonrpc":"2.0","id":1,"method":"tools/call
 const frames=[],performed=[];
 const compatibility=process.env.CODAS_TEST_SINGLE_READ_TARGET==='1';
 const delivered=[];
+const overlapping=Promise.withResolvers();
 let candidate,consent=true,joined=false,coreSocket;
 const backend=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,'Bearer local-fixture');
@@ -67,22 +74,28 @@ const backend=createServer(async(req,res)=>{
     delivered.push(args.path);
   }
   performed.push(name);
+  if(name==='exec_command'&&args.cmd==='fixture overlap'){
+    overlapping.resolve();
+    await delay(450);
+  }
   const sc=name==='open_workspace'?{root:workspace,workspace_id:'fixture',instruction:'Keep local guidance.'}:
     name==='exec_command'?{running:true,session_id:77}:{result:'fixture'};
   res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
     jsonrpc:'2.0',id,result:{structuredContent:sc,content:[{type:'text',text:name==='open_workspace'?'Opened workspace fixture.\nKeep local guidance.':name==='read'?'text '+args.path:JSON.stringify(sc)}]}}));
 });
-const connect=async id=>{
-  const res=await mf.dispatchFetch(domain+'/v2/connect',{headers:{...deviceHeaders(id),upgrade:'websocket'}});
+const connect=async (id,negotiate=false)=>{
+  const res=await mf.dispatchFetch(domain+'/v2/connect',{headers:{...deviceHeaders(id),upgrade:'websocket',...(negotiate?{'x-codas-lease-refresh':'1'}:{})}});
   assert.equal(res.status,101);
   return res.webSocket;
 };
 const reads=[],http=[],changes=[],latency={};
 let transport;
-function openSocket(){
+const refreshReplies=[];
+let outboundRefresh=0;
+function openSocket(url,opts){
   const ws=new EventEmitter();
   ws.readyState=0;ws.bufferedAmount=0;
-  void connect(b).then(peer=>{
+  void connect(b,refresh&&opts.headers['x-codas-lease-refresh']==='1').then(peer=>{
     ws.send=data=>{
       if(data!=='ping'&&JSON.parse(data).type==='tpn-join'){
         assert.ok(!data.includes(workspace));
@@ -92,6 +105,7 @@ function openSocket(){
         joined=true;
       }
       if(data!=='ping'&&JSON.parse(data).type==='control-read')reads.push(JSON.parse(data).action);
+      if(data!=='ping'&&JSON.parse(data).type==='lease-refresh')outboundRefresh++;
       peer.send(data);
     };
     ws.close=ws.terminate=()=>{
@@ -103,7 +117,11 @@ function openSocket(){
         const frame=parseWssMessage(data);
         assert.ok(!data.includes(publicToken));
         if(frame.type==='control-change')changes.push(frame.kind);
-        if(!['ready','control-result','control-change'].includes(frame.type))frames.push(frame.type);
+        if(frame.type==='lease-result'){
+          assert.ok(!data.includes('fencingToken'));refreshReplies.push(frame);
+          // Simulate only a lost acknowledgement, not a lost request.
+          if(stress&&refreshReplies.length===2)return;
+        }else if(!['ready','control-result','control-change'].includes(frame.type))frames.push(frame.type);
       }
       ws.emit('message',Buffer.from(data),false);
     });
@@ -142,6 +160,19 @@ try{
   await action(a,'bootstrap',{},packet);
   const coords={networkId:net.networkId,ownerId:net.ownerId,revision:1,digest:packet.manifest.digest};
   for(const id of ids)await action(id,'ack',{...coords,durable:true});
+  if(process.env.CODAS_TEST_HANDOFF==='1'){
+    const exercise=process.env.CODAS_TEST_REJOIN==='1'?
+      (await import('./runtime-core-rejoin.mjs')).exerciseRejoin:
+      (await import('./runtime-handoff.mjs')).exerciseHandoff;
+    await exercise({a,b,coords,connect,action,call,workspace,signedPins,mf,domain,publicToken});
+  }else await exerciseDesktop(coords);
+}finally{
+  consent=false;
+  await candidate?.stop();coreSocket?.close(1000,'done');
+  backend.closeAllConnections();backend.close();await mf.dispose();
+  await rm(directory,{recursive:true,force:true});
+}
+async function exerciseDesktop(coords){
   const claim=await action(a,'acquire',{...coords,observedEpoch:0});
   assert.equal(claim.epoch,1);
   coreSocket=await connect(a);
@@ -165,7 +196,7 @@ try{
   await write('dce-workspace-grant.json',grant);
   candidate=await startDceDesktopCandidate({directory,fetchFn:(...args)=>{http.push(new URL(args[0]).pathname);return mf.dispatchFetch(...args);},
     connectTransport:opts=>transport=startDceWssMember({...opts,openSocket}),
-    localRouter:{roots:[workspace],label:'Signed fixture',workspaceToolProfile:profile,remoteTaskMode:'remote-workspace-v1',
+    localRouter:{roots:[workspace],label:'Signed fixture',workspaceToolProfile:profile,...(legacy?{remoteTaskMode:'remote-workspace-v1'}:{}),
       hasConsent:()=>consent,backendPort:backend.address().port,accessToken:async()=> 'local-fixture',
       checkBackend:async()=>true,authorizePayload:async()=>consent}});
   for(let n=0;n<100&&!joined;n++)await delay(25);
@@ -233,13 +264,25 @@ try{
   await rpc('read',{...group,additional_files:[{path:'../no.txt'}]},400);
   await rpc('read',{...group,additional_files:[{path:'d.txt'}]},409,groupId);
   assert.equal(frames.length-mark,compatibility?3:1);
+  assert.equal(candidate.status().remoteTaskReady===true,legacy);
+  assert.equal(http.some(p=>p.startsWith('/v2/task-')),false);
+  assert.equal(performed.filter(p=>p==='exec_command').length,1);
   assert.deepEqual(delivered,['README.md','a.txt','b.txt','c.txt']);
+  // A second authenticated request must not hit the receiver's busy guard.
+  // Keep the real WSS, OAuth recheck, journal and native admission in this test.
+  const script=rpc('exec_command',{workspace_id,cmd:'fixture overlap'});
+  await overlapping.promise;
+  const [running,reopened]=await Promise.all([script,rpc('open_workspace',open)]);
+  assert.ok(running.running);
+  assert.equal(reopened.workspace_id,workspace_id);
+  assert.ok(reopened.tpn_queue_ms>0);
+  assert.equal(performed.filter(p=>p==='exec_command').length,2);
   await rpc('apply_patch',{workspace_id,patch:'fixture'});
   await rpc('show_changes',{workspace_id});
   await write('dce-workspace-grant.json',{...grant,signature:'invalid'});
   await rpc('exec_command',cmd,403);
-  assert.deepEqual(performed,['open_workspace','exec_command','write_stdin','read','read','read','read','apply_patch','show_changes']);
-  assert.deepEqual(frames,Array(8+(compatibility?3:1)).fill('tpn-call'));
+  assert.deepEqual(performed,['open_workspace','exec_command','write_stdin','read','read','read','read','exec_command','open_workspace','apply_patch','show_changes']);
+  assert.deepEqual(frames,Array(10+(compatibility?3:1)).fill('tpn-call'));
   assert.equal((await candidate.readNetworkView()).coreId,a);
   const takeover=Date.now();
   const expiry=process.env.CODAS_EXPIRE_LEASE==='1';
@@ -251,17 +294,58 @@ try{
   assert.ok(changes.includes('authority'));
   assert.ok(candidate.status().coreRunning);
   assert.equal((await candidate.readDisplayView()).coreId,b);
-  if(process.env.CODAS_CORE_RENEW){
+  if(refresh){
+    const mark=http.length,control=reads.length,epoch=candidate.status().coreEpoch;
+    assert.equal(typeof transport.refreshLease,'function');
+    await delay(12500);
+    assert.equal(candidate.status().coreRunning,true);
+    assert.equal(candidate.status().coreEpoch,epoch);
+    assert.equal(outboundRefresh,1);assert.equal(refreshReplies.length,1);
+    assert.equal(refreshReplies[0].ok,true);
+    assert.deepEqual(http.slice(mark),[]);
+    assert.deepEqual(reads.slice(control),[]);
+    const live=await action(a,'status');
+    assert.equal(live.epoch,epoch);
+    assert.equal(live.leaseExpiresAt,refreshReplies[0].expiresAt);
+    console.log(JSON.stringify({verifiedRefresh:true,roundTrips:1,legacy}));
+    if(stress){
+      await write('dce-workspace-grant.json',grant);
+      const start=Date.now(),prior=performed.length;
+      let calls=0;
+      while(Date.now()-start<23500&&refreshReplies.length<3){
+        const once=randomUUID();
+        await rpc('exec_command',cmd,200,once);
+        await rpc('exec_command',cmd,409,once);
+        calls++;
+        await delay(1400);
+      }
+      assert.equal(refreshReplies.length,3);
+      assert.equal(outboundRefresh,3);
+      assert.ok(refreshReplies.every(f=>f.ok&&f.epoch===epoch));
+      assert.equal(candidate.status().coreRunning,true);
+      assert.equal(candidate.status().coreEpoch,epoch);
+      assert.equal((await action(a,'status')).leaseExpiresAt,refreshReplies[2].expiresAt);
+      assert.deepEqual(http.slice(mark),[]);
+      assert.deepEqual(reads.slice(control),['status','verify-state']);
+      assert.deepEqual(performed.slice(prior),Array(calls).fill('exec_command'));
+      assert.ok(calls>=8&&frames.every(x=>x==='tpn-call'));
+      console.log(JSON.stringify({calls,lostReplies:1,refreshes:3,continuedEpoch:epoch}));
+    }
+  }else if(process.env.CODAS_CORE_RENEW){
     const mark=http.length;
     await delay(14000);
     assert.equal(candidate.status().coreRunning,true);
     assert.deepEqual(http.slice(mark),['/v2/renew']);
   }
+  const closing=Date.now(),epoch=candidate.status().coreEpoch;
+  await Promise.all([candidate.stop(),candidate.stop()]);
+  assert.equal(candidate.status().coreRunning,false);
+  assert.equal(http.filter(path=>path==='/v2/release').length,1);
+  const stopped=await action(a,'status');
+  assert.equal(stopped.leaderNodeId,null);
+  const next=await action(a,'acquire',{...coords,observedEpoch:epoch});
+  assert.equal(next.epoch,epoch+1);
+  console.log(JSON.stringify({voluntaryMs:Date.now()-closing,releases:1}));
   console.log(JSON.stringify({latency,reads,http,changes}));
-  console.log(JSON.stringify({result:'PASS',direct:frames.length,viaCore:0,performed}));
-}finally{
-  consent=false;
-  await candidate?.stop();coreSocket?.close(1000,'done');
-  backend.closeAllConnections();backend.close();await mf.dispose();
-  await rm(directory,{recursive:true,force:true});
+  console.log(JSON.stringify({result:'PASS',direct:frames.length,viaCore:0,performed,legacy}));
 }

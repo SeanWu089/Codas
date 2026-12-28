@@ -2,9 +2,11 @@
 // An explicitly authorized native session may opt into this catalog.
 export const DCE_WORKSPACE_PROFILE = 'workspace-lite-v1';
 const fileReadGuidance = 'Prefer read for one file. Use offset and limit for line ranges.';
+const commandGuidance = 'Follow the workspace instructions. On Android send one supported action per call. ' +
+  'On shell targets group independent read-only checks only when permitted. With cmd.exe use one line because newlines can discard later commands.';
 export const workspaceCallGuidance = 'Reuse the workspace_id for the same checkout and device. ' +
   fileReadGuidance + ' Never retry a denied read via the shell. ' +
-  'Group short independent read-only checks in one exec_command when permitted. Keep separate approval boundaries, stop on prerequisite failure, and never replay an uncertain mutation.';
+  commandGuidance + ' Keep separate approval boundaries, stop on prerequisite failure, and never replay an uncertain mutation.';
 const string = (description, extra={}) => ({type:'string',description,...extra});
 const integer = (description, minimum, maximum) => ({type:'integer',description,minimum,maximum});
 const wid = string('Existing workspace ID on the selected execution node.',{minLength:1,maxLength:256});
@@ -28,8 +30,8 @@ export function workspaceLiteTools({multipleReads=false}={}) {
       schema(readArgs,['workspace_id','path']),true),
     tool('apply_patch','Apply a DevSpace patch within the bound workspace.',
       schema({workspace_id:wid,patch:string('DevSpace patch text.',{minLength:1,maxLength:16000})},['workspace_id','patch'])),
-    tool('exec_command','Run a shell command with the local user permissions in the bound workspace. ' + fileReadGuidance + ' Group short independent read-only checks on this target in one command when appropriate. Keep each result identifiable and preserve errors.',
-      schema({workspace_id:wid,cmd:string('Shell command.',{minLength:1,maxLength:16000}),tty:{type:'boolean'},columns:integer('PTY width.',1,1000),rows:integer('PTY height.',1,1000),working_directory:string('Working directory relative to the workspace.'),yield_time_ms:integer('Maximum wait before returning a session. Omit for short commands. They return immediately on exit.',0,12000),max_output_tokens:integer('Output token budget.',1,100000)},['workspace_id','cmd'])),
+    tool('exec_command','Run a command supported by the selected device in its bound workspace. ' + commandGuidance + ' ' + fileReadGuidance + ' Keep each result identifiable and preserve errors.',
+      schema({workspace_id:wid,cmd:string('Command or supported device action.',{minLength:1,maxLength:16000}),tty:{type:'boolean'},columns:integer('PTY width.',1,1000),rows:integer('PTY height.',1,1000),working_directory:string('Working directory relative to the workspace.'),yield_time_ms:integer('Maximum wait before returning a session. Omit for short commands. They return immediately on exit.',0,12000),max_output_tokens:integer('Output token budget.',1,100000)},['workspace_id','cmd'])),
     tool('write_stdin','Poll or send characters to a running DevSpace command session in the bound workspace.',
       schema({workspace_id:wid,session_id:integer('Running session ID.',0,Number.MAX_SAFE_INTEGER),chars:string('Characters to write, empty to poll.',{maxLength:16000}),columns:integer('Resize a PTY to this width.',1,1000),rows:integer('Resize a PTY to this height.',1,1000),yield_time_ms:integer('Maximum wait for the existing session. Avoid repeated short polls unless interacting.',0,12000),max_output_tokens:integer('Output token budget.',1,100000)},['workspace_id','session_id'])),
     tool('show_changes','Review accumulated changes in the bound workspace.',schema({workspace_id:wid},['workspace_id']),true)

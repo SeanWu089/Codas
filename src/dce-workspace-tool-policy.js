@@ -3,6 +3,16 @@ import os from 'node:os';
 import {lstat,realpath} from 'node:fs/promises';
 import {DCE_WORKSPACE_PROFILE,parseWorkspaceLiteCall} from './dce-workspace-tools.js';
 
+// DevSpace passes the whole command to cmd.exe /c. A line break can end
+// execution with exit code 0. Reject before starting even the first line.
+export function desktopCommandError(payload,platform=process.platform,env=process.env){
+  if(platform!=='win32'||payload.params?.name!=='exec_command')return null;
+  const shell=path.win32.basename(env.ComSpec??env.COMSPEC??'cmd.exe').toLowerCase();
+  if(shell!=='cmd.exe'||!/[\r\n]/.test(payload.params.arguments.cmd.trimEnd()))return null;
+  const text='WINDOWS_CMD_MULTILINE_UNSUPPORTED. Nothing ran. Use one cmd.exe line or invoke a reviewed script file.';
+  return {jsonrpc:'2.0',id:payload.id,result:{isError:true,content:[{type:'text',text}]}};
+}
+
 // The existing local DevSpace remains responsible for its filesystem and
 // command policy; a shell running as the owner is NOT an OS sandbox.
 // This additional boundary is node-local, bound to the explicit session and

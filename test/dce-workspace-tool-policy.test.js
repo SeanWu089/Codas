@@ -13,6 +13,32 @@ import {signWorkspaceGrant,verifyWorkspaceGrant} from '../src/dce-workspace-gran
 
 const rpc=(name,args={},id=1)=>({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}});
 const result=(id,structuredContent)=>({jsonrpc:'2.0',id,result:{content:[],structuredContent}});
+test('DCE explains direct routes and the command syntax of each target',()=>{
+  const tools=dceAcceptanceTools(DCE_WORKSPACE_PROFILE);
+  const text=name=>tools.find(t=>t.name===name).description;
+  assert.match(text('codas_list_devices'),/executionRouteRegistered.*Core.*direct/i);
+  assert.match(text('exec_command'),/cmd\.exe.*one line/);
+  assert.match(text('exec_command'),/Android.*one supported action/);
+});
+test('Windows cmd.exe refuses a partial multi-line execution before dispatch',async()=>{
+  const {desktopCommandError}=await import('../src/dce-workspace-tool-policy.js');
+  const command=cmd=>rpc('exec_command',{workspace_id:'demo',cmd},17);
+  for(const separator of ['\n','\r\n','\r']){
+    const payload=command('echo first'+separator+'echo second');
+    const reply=desktopCommandError(payload,'win32',{ComSpec:'C:\\Windows\\system32\\CMD.EXE'});
+    assert.equal(reply.id,17);
+    assert.equal(reply.result.isError,true);
+    assert.match(reply.result.content[0].text,/WINDOWS_CMD_MULTILINE_UNSUPPORTED/);
+    assert.doesNotMatch(JSON.stringify(reply),/echo first|echo second|exit_code/);
+    assert.equal(desktopCommandError(payload,'darwin',{}),null);
+    assert.equal(desktopCommandError(payload,'linux',{}),null);
+    assert.equal(desktopCommandError(payload,'win32',{COMSPEC:'custom.exe'}),null);
+  }
+  assert.ok(desktopCommandError(command('\necho first'),'win32',{}));
+  assert.equal(desktopCommandError(command('echo a && echo b\r\n'),'win32',{}),null);
+  assert.equal(desktopCommandError(rpc('write_stdin',{chars:'a\nb'}),'win32',{}),null);
+  assert.equal(desktopCommandError(rpc('apply_patch',{patch:'a\nb'}),'win32',{}),null);
+});
 test('tool grant extends fixture capability only with existing owner signature and native root consent',async t=>{
   const temp=await realpath(await mkdtemp(path.join(os.tmpdir(),'dce-workspace-grant-')));
   t.after(()=>rm(temp,{recursive:true,force:true}));
