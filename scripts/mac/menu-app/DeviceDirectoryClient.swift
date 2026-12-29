@@ -111,11 +111,11 @@ enum DirectoryFailure: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled: return "Device Registry is not yet installed on this Router."
-        case .noAdminToken: return "Local Router has no device-directory admin token yet."
-        case .unauthorized: return "The Router rejected the local admin token."
+        case .notInstalled: return "This Codas installation lacks the device registry."
+        case .noAdminToken: return "The local Codas service has no device-directory admin token yet."
+        case .unauthorized: return "Codas rejected the local admin token."
         case .invalidReply: return "Invalid device directory response."
-        case .serviceUnavailable: return "Local Router is unreachable."
+        case .serviceUnavailable: return "The local Codas service is unreachable."
         case .requestFailed(let message): return message
         }
     }

@@ -1,11 +1,11 @@
 # Security Policy
 
-Codas-Router is intended to be self-hosted. The public repository contains
+Codas is intended to be self-hosted. The public repository contains
 the framework; each user's deployment state and credentials must remain local.
 
 ## Current threat model
 
-Codas V1 assumes that the Router owner controls the enrolled machines and
+Codas V1 assumes that the Codas owner controls the enrolled machines and
 that remote Agents run under operating-system accounts whose permissions are
 appropriate for the work they may perform.
 
@@ -17,7 +17,7 @@ administrator/root account into a least-privilege execution environment.
 Before using Codas across the public Internet, add a trusted private-network
 or authenticated reverse-proxy layer and review the deployment carefully.
 
-Codas can execute actions on real computers. Treat a Router credential as
+Codas can execute actions on real computers. Treat a Codas credential as
 high-impact infrastructure access, not as a convenience-app password.
 
 ## Deployment boundary
@@ -35,7 +35,7 @@ The router binds to loopback by default. Do not expose a router instance to the
 public Internet unless the deployment has an explicit authentication and device
 identity layer appropriate for that environment.
 
-Public release builds intentionally do not embed the build machine's LAN Router
+Public release builds intentionally do not embed the build machine's LAN host
 address. Private packaging may opt into a prefilled address explicitly with
 `CODASSOL_ROUTER_URL`.
 
@@ -58,13 +58,13 @@ updates, and stronger release-artifact validation.
 
 ### Transport warning
 
-The current Router/Agent protocol is HTTP at this layer. A remote Agent may
-connect over a trusted LAN, or the Router may be placed behind a TLS-protected
-private tunnel/reverse proxy. Do not expose the raw Router listener to an
+The current host-to-agent protocol is HTTP at this layer. A remote Agent may
+connect over a trusted LAN, or the server may be placed behind a TLS-protected
+private tunnel/reverse proxy. Do not expose the raw service listener to an
 untrusted network.
 
 Until encrypted transport is built into Codas itself, assume that anyone
-able to observe unprotected Router traffic could obtain bearer credentials.
+able to observe unencrypted traffic could obtain bearer credentials.
 
 ### Least privilege
 
@@ -75,7 +75,7 @@ non-system drives instead of the whole system drive.
 The DevSpace allowedRoots configuration and Codas Agent advertised roots
 must remain synchronized. v0.1.1 added installer support for this invariant.
 
-Public release bundles must not contain private Router addresses or deployment
+Public release bundles must not contain private server addresses or deployment
 metadata. v0.1.2 removed the build-machine LAN address from public bundles by
 default. v0.1.3 also normalizes installer examples to neutral placeholders.
 
@@ -91,7 +91,7 @@ routing more convenient.
 The project is early-stage. Before treating it as Internet-facing or multi-user
 infrastructure, additional hardening is expected, including:
 
-- encrypted Router/Agent transport or mutually authenticated TLS;
+- encrypted host-to-agent transport or mutually authenticated TLS;
 - pairing-token rotation / single-use enrollment grants;
 - device-token rotation and revocation;
 - explicit per-tool/per-device policy and approval controls;

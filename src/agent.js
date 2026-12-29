@@ -87,7 +87,7 @@ export async function enrollAgent({
     }
   });
   if (typeof result.agentToken !== "string") {
-    throw new Error("Router enrollment returned no Agent token");
+    throw new Error("Codas enrollment returned no Agent token");
   }
   return configStore.save({
     routerUrl: base,

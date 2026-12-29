@@ -65,11 +65,14 @@ def inspect_bundle(app, candidate=False):
     if not build.isdecimal():
         raise RuntimeError(f"Unrecognized build number: {app}")
     if candidate:
-        expected = {"CFBundleName": "Codas-mac", "CFBundleDisplayName": "Codas-mac",
-                    "CFBundleShortVersionString": "0.3.13", "CFBundleVersion": "17",
+        # Accept the original published archive and the renamed display pair.
+        names = (info.get("CFBundleName"), info.get("CFBundleDisplayName"))
+        if names not in (("Codas", "Codas"), ("Codas-mac", "Codas-mac")):
+            raise RuntimeError("Unexpected Codas application name.")
+        expected = {"CFBundleShortVersionString": "0.3.13", "CFBundleVersion": "17",
                     "CFBundleExecutable": "CodasMac"}
         if any(str(info.get(k, "")) != v for k, v in expected.items()):
-            raise RuntimeError("Candidate metadata is not Codas-mac 0.3.13/build 17.")
+            raise RuntimeError("Candidate metadata is not Codas 0.3.13/build 17.")
         if not os.access(app / "Contents/Helpers/CodasMenuLauncher", os.X_OK):
             raise RuntimeError("Candidate lacks the exact-path native launcher.")
         run("/usr/bin/codesign", "--verify", "--strict", app)

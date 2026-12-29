@@ -1,9 +1,9 @@
-# Codas Android — wireless Agent and native recovery
+# Codas on Android — wireless access and native recovery
 
 The current integrated Flutter UI is documented in [../flutter/README.md](../flutter/README.md). This directory remains the canonical native service and recovery UI source.
 
 The phone connects **outbound over authenticated HTTPS/SSE** to a configured
-Codas Router. Wi-Fi and mobile data are supported transports; USB is only an
+Codas host. Wi-Fi and mobile data are supported transports; USB is only an
 optional developer installation/logging tool. The app never creates an ADB
 reverse tunnel. Building projects remains the job of a computer/cloud worker.
 

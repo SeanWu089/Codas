@@ -61,7 +61,7 @@ struct DevSpaceManager {
 
     func diagnostic() -> CommandResult {
         guard let runner = Bundle.main.path(forResource: "devspace-runner", ofType: "zsh") else {
-            return CommandResult(code: -1, output: "Bundled DevSpace launcher is missing. Reinstall Codas-mac.")
+            return CommandResult(code: -1, output: "Bundled DevSpace launcher is missing. Reinstall Codas.")
         }
         return command("/bin/zsh", [runner, "--diagnose"])
     }

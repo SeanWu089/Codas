@@ -12,7 +12,7 @@ import sys
 from datetime import datetime
 
 root = Path(sys.argv[1])
-parser = argparse.ArgumentParser(description="Install the packaged Codas-mac app, or inspect it without installing.")
+parser = argparse.ArgumentParser(description="Install the packaged Codas app, or inspect it without installing.")
 parser.add_argument("--plan", action="store_true", help="Verify package and print the installation plan without changing installed apps.")
 parser.add_argument("--legacy-app", action="append", default=[], help="Explicit obsolete app path; repeat for each reviewed copy.")
 arguments = parser.parse_args(sys.argv[2:])
@@ -44,7 +44,7 @@ try:
         for path in previous:
             if path.exists():
                 path.rename(history / path.name)
-    print("正在安装 Codas-mac（安装器修订版 2）：先校验新版启动，再处理历史副本。", flush=True)
+    print("正在安装 Codas（安装器修订版 2）。将先校验新版启动，再处理历史副本。", flush=True)
     result = subprocess.run(command, text=True, capture_output=True)
     (root / "installation-output.log").write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -55,7 +55,7 @@ try:
     if receipt.get("status") not in {"installed", "installed_with_cleanup_pending"}:
         raise RuntimeError("Installer did not report a verified installation")
     (root / "installation-result.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print("安装完成：Codas-mac " + receipt["version"] + "（build " + receipt["build"] + "）")
+    print("已安装 Codas " + receipt["version"] + "（build " + receipt["build"] + "）")
     print("正在运行：" + receipt["process"]["bundle_path"])
     print("重复启动检查已通过。下次自然重启后还需确认状态栏正常。")
     deferred = receipt.get("cleanup_deferred", [])

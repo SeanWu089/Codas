@@ -16,7 +16,7 @@ const state = new RouterPrivateState({ stateDir: defaultStateDir() });
 
 if (command === "init") {
   await state.init();
-  console.log(`Codas Router private state is ready in ${defaultStateDir()}`);
+  console.log(`Codas private state is ready in ${defaultStateDir()}`);
 } else if (command === "pairing-token") {
   await state.init();
   console.log(state.pairingToken);
@@ -47,7 +47,7 @@ if (command === "init") {
   }
 } else {
   console.log([
-    "Codas Router CLI",
+    "Codas CLI",
     "",
     "  npm run router:init",
     "  npm run router:pairing-token",

@@ -40,7 +40,7 @@ struct DeviceStatusDotsTest {
         precondition(screenshotEntries.map(\.name) == ["Phone", "Studio-PC", "Workstation"])
         precondition(screenshotEntries.map(\.online) == [false, false, true])
         let tooltipLines = DeviceStatusDot.tooltip(screenshotEntries, title: "Partial").components(separatedBy: "\n")
-        precondition(tooltipLines == ["Codas-mac · Partial", "1. Phone: Offline",
+        precondition(tooltipLines == ["Codas · Partial", "1. Phone: Offline",
                                       "2. Studio-PC: Offline", "3. Workstation: Online"])
 
         _ = NSApplication.shared

@@ -29,8 +29,8 @@ cat > "$DEST/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.codassol.mac</string>
-<key>CFBundleName</key><string>Codas-mac</string>
-<key>CFBundleDisplayName</key><string>Codas-mac</string>
+<key>CFBundleName</key><string>Codas</string>
+<key>CFBundleDisplayName</key><string>Codas</string>
 <key>CFBundleShortVersionString</key><string>0.3.13</string>
 <key>CFBundleVersion</key><string>17</string>
 <key>CFBundleIconFile</key><string>Codas</string>

@@ -19,7 +19,7 @@ struct DeviceStatusDot {
     }
 
     static func tooltip(_ entries: [DeviceStatusDot], title: String) -> String {
-        var lines = ["Codas-mac · " + title]
+        var lines = ["Codas · " + title]
         lines += entries.enumerated().map { index, entry in
             "\(index + 1). \(entry.name): \(entry.state)" + (index >= 5 ? " (menu only)" : "")
         }

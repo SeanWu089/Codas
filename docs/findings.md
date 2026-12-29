@@ -2,7 +2,7 @@
 
 ## 2026-11-23 — Codas naming and Mac 0.3.12
 
-- The project is Codas-Router, the product is Codas and the menu component is Codas-mac. Existing protocol, credential-directory and service identities remain compatible; a branding change must not create a second installation identity or discard pairing.
+- The project, repository and menu app now share the Codas name (2026-12-29). Existing protocol, credential-directory and service identities remain compatible; a branding change must not create a second installation identity or discard pairing.
 - The observed old-menu recurrence was caused by launching a discoverable backup application. ZIP-only build output and an exact-path native login launcher address selection ambiguity. Historical application copies still need explicit, authorized retirement; a loaded startup job is not a physical reboot test.
 - Menu dots independently sorted opaque device IDs while the panel retained directory order. Both now preserve the same remote-device sequence, including tooltip numbering and stale-state handling.
 - Legacy-copy retirement can fail with EPERM. Installer revision 2 verifies and commits canonical installation first, then archives and atomically renames optional old copies. Deferred cleanup does not roll back a working new app. Whole-directory holdings preserve rollback without recursive old-app deletion.

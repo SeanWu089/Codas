@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.setActivationPolicy(.accessory)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "◈"
-        statusItem.button?.toolTip = "Codas-mac · Devices"
+        statusItem.button?.toolTip = "Codas · Devices"
         setStatusIcon()
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel(_:))

@@ -96,14 +96,14 @@ else
 fi
 
 cat > "$BUILD_DIR/README-WINDOWS.txt" <<'TXT'
-Codas Windows Router + Agent (v0.2 development)
+Codas for Windows (v0.2 development)
 ===================================================
 
 1. Extract this ZIP to a normal folder.
 2. Double-click INSTALL.cmd.
 3. If DevSpace is being initialized for the first time, choose "Coding Agents".
-4. You can select local-only operation: no Mac or remote Router needed.
-5. Optionally enroll the Agent with another online Router using its one-time pairing token.
+4. You can select local-only operation: no Mac or remote host needed.
+5. Optionally enroll the Agent with another online Codas host using its one-time pairing token.
 
 The installer:
 - uses the bundled private Node 22 runtime;
@@ -111,12 +111,12 @@ The installer:
 - does not modify global Node/npm configuration;
 - installs DevSpace only under %LOCALAPPDATA%\CodasSol\Agent;
 - tries npmmirror first, then existing npm/proxy settings, then official npm;
-- installs an independent Router at http://127.0.0.1:17676;
-- creates a Router autostart task, plus Agent autostart when enrolled;
-- verifies Node, DevSpace, local Router and autostart tasks;
-- stores private Router/Agent credentials only under %USERPROFILE%\.codassol\.
+- installs a local Codas service at http://127.0.0.1:17676;
+- creates a Codas autostart task, plus Agent autostart when enrolled;
+- verifies Node, DevSpace, local Codas service and autostart tasks;
+- stores private service credentials only under %USERPROFILE%\.codassol\.
 
-To configure authenticated Router peers, see docs in the project repository.
+To configure authenticated peers, see docs in the project repository.
 Do not share pairing or peer tokens or your .codassol private files.
 TXT
 
@@ -132,7 +132,7 @@ cp "$DIST_DIR/Codas-Windows-Agent.zip" "$DIST_DIR/Codas-Windows-Node-v0.2.0-dev.
 echo "Built: $DIST_DIR/Codas-Windows-Agent.zip"
 echo "Built: $DIST_DIR/Codas-Windows-Node-v0.2.0-dev.zip"
 if [[ -s "$BUILD_DIR/router-default.txt" ]]; then
-  echo "Default Router URL: $(cat "$BUILD_DIR/router-default.txt")"
+  echo "Default Codas server URL: $(cat "$BUILD_DIR/router-default.txt")"
 else
-  echo "Default Router URL: <not embedded>"
+  echo "Default Codas server URL: <not embedded>"
 fi

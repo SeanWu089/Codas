@@ -28,7 +28,7 @@ function validatePeer(input, localDeviceId, allowInsecurePeers) {
   }
   const url = new URL(input.url);
   if (url.hostname.toLowerCase().endsWith(".ts.net")) {
-    throw new Error("CodasSol does not permit Tailscale peer endpoints; use the authenticated outbound channel");
+    throw new Error("Codas does not permit Tailscale peer endpoints. Use the authenticated outbound channel.");
   }
   if (input.connectAddress !== undefined &&
       (typeof input.connectAddress !== "string" || !isIP(input.connectAddress) || url.protocol !== "https:")) {
@@ -82,7 +82,7 @@ async function peerRequest(peer, endpoint, {
 export class PeerMesh {
   constructor({ runtime, peers = [], allowInsecurePeers = false,
     probeIntervalMs = 10000, fetchFn = fetch } = {}) {
-    if (!runtime) throw new Error("PeerMesh requires a Router runtime");
+    if (!runtime) throw new Error("PeerMesh requires a Codas runtime");
     if (!Number.isFinite(probeIntervalMs) || probeIntervalMs < 1000) {
       throw new Error("Peer probe interval must be at least 1000 ms");
     }
