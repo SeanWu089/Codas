@@ -158,7 +158,7 @@ def healthy(wait_secs=25, expected=None):
 
 def restart_router():
     res = cmd_run(["/bin/launchctl","kickstart","-k",f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True, timeout=15)
-    log("Router restart exit=" + str(res.returncode) + " " + res.stderr.strip())
+    log("Codas service restart exit=" + str(res.returncode) + " " + res.stderr.strip())
     return res.returncode == 0
 
 def rollback_locked(record):

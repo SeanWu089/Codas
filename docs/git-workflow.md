@@ -36,8 +36,8 @@ Historical inventory; verify with `git branch -avv` and `git worktree list` befo
 | Branch | Reason to retain | Worktree |
 |---|---|---|
 | `feat/mobile-android-v0` | Canonical Desktop project folder has an **uncommitted** `docs/thoughts.md` project-state/roadmap draft. The committed branch tip is already part of `develop`. | `~/Desktop/PROJECTS/Codas` |
-| `feat/distributed-routing-v0.2` | Has uncommitted Router/backend-health, Windows installer and ngrok experiments; review and test before integration. | `~/.devspace/worktrees/CodasSol-Router-2763118f` |
-| `fix/windows-v0.2-unified` | Contains uncommitted documentation and MCP-header forwarding changes. | `~/.devspace/worktrees/CodasSol-Router-2f137a75` |
+| `feat/distributed-routing-v0.2` | Has uncommitted Codas service and backend health, Windows installer and ngrok experiments; review and test before integration. | Locate by branch with `git worktree list` |
+| `fix/windows-v0.2-unified` | Contains uncommitted documentation and MCP-header forwarding changes. | Locate by branch with `git worktree list` |
 
 Avoid new worktrees for every small correction to the same feature. Create a task-specific worktree for independent changes, and remove it after its code is tested, integrated, and clean. Keep a Worktree containing work-in-progress changes until their owner has reviewed them. Never run `git worktree remove --force` or delete branches with uncommitted files.
 
@@ -64,7 +64,7 @@ This checkout already has a `git lg` local alias using `--branches --remotes --t
 
 ## Deployments and user approval
 
-The active macOS Router executes from `~/Library/Application Support/CodasSol/production/current`, which points to an immutable release outside the development checkout. The earlier `~/.local/share/codassol-router` is a backup only. DevSpace uses its installed runtime and the menu app uses `~/Applications/CodasSol-mac.app`. **Updating a Git worktree does not deploy the runtime.** Staging, compiling and testing may proceed normally; deployment requires task authorization for any action that could restart or disconnect Router/DevSpace/MCP. Never publish internal addresses, credentials or device metadata to a public repository.
+The active macOS Codas service runs from `~/Library/Application Support/CodasSol/production/current`, which points to an immutable release outside the development checkout. The earlier `~/.local/share/codassol-router` is a backup only. DevSpace uses its installed runtime and the menu app uses `~/Applications/CodasSol-mac.app`. **Updating a Git worktree does not deploy the runtime.** Staging, compiling and testing may proceed normally; deployment requires task authorization for any action that could restart or disconnect Router/DevSpace/MCP. Never publish internal addresses, credentials or device metadata to a public repository.
 
 ## Public source synchronization (2026-10-28)
 

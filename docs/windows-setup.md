@@ -95,7 +95,7 @@ On the host computer, obtain:
 Then run from PowerShell in a clone of this repository:
 
 ```powershell
-.\scripts\windows\setup-agent.ps1 -RouterUrl "http://ROUTER-IP:17676"
+.\scripts\windows\setup-agent.ps1 -CodasUrl "http://CODAS-HOST:17676"
 ```
 
 The script prompts for the pairing token using hidden input so it does not need

@@ -49,12 +49,12 @@ if (command === "init") {
   console.log([
     "Codas CLI",
     "",
-    "  npm run router:init",
-    "  npm run router:pairing-token",
-    "  npm run router:peer-token",
-    "  npm run router:admin-token",
-    "  npm run router:agents",
-    "  npm run router:lan"
+    "  npm run codas:init",
+    "  npm run codas:pairing-token",
+    "  npm run codas:peer-token",
+    "  npm run codas:admin-token",
+    "  npm run codas:agents",
+    "  npm run codas:lan"
   ].join("\n"));
 }
 
