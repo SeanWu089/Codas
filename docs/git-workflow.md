@@ -1,12 +1,14 @@
 # Git workflow and Worktree responsibilities
 
-## Current naming and Mac publication (2026-11-23)
+## Codas repository (2026-12-29)
 
-The repository is now named **Codas-Router** and the menu component is
-**Codas-mac**. The current origin is
-`https://github.com/SeanWu089/Codas-Router.git`. Existing source worktrees can
-keep their physical paths while their common Git remote is updated. The
-dated inventory and historical tags below retain their original names.
+Use `https://github.com/SeanWu089/Codas.git` for this project.
+Update an existing checkout with `git remote set-url origin https://github.com/SeanWu089/Codas.git`.
+Linked worktrees share this setting. Check the working tree and run
+`git worktree list` before relocating a checkout. Keep service identifiers,
+stored credentials and historical release names intact.
+
+## Mac publication history (2026-11-23)
 
 The Mac 0.3.12 release branch contains the existing Mac feature history plus
 the reviewed latest menu source, portable installer and regressions. Main
@@ -25,7 +27,7 @@ Historical inventory; verify with `git branch -avv` and `git worktree list` befo
 
 ## Long-lived branches
 
-- **`main`** — public default integration branch, promoted only after regression tests. The October 10 checkpoint integrates macOS Registry v1, the verified Mac routing repairs and CodasSol-mac v0.3.2, plus the earlier Android V0. **The v0.2 Windows distributed/offline acceptance gate is still open.** A Git merge never installs new code on a running machine.
+- **`main`** — public default integration branch, promoted only after regression tests. The October 10 checkpoint integrates macOS Registry v1, the verified Mac routing repairs and Codas for macOS v0.3.2, plus the earlier Android V0. **The v0.2 Windows distributed/offline acceptance gate is still open.** A Git merge never installs new code on a running machine.
 - **`develop`** — up-to-date integrated source branch. The clean, tested Mac v0.3.2 integration is promoted into `develop` before `main`, while dirty Windows installer/health work remains isolated until tested on real hardware.
 - **`release/windows-v0.1.0`** — retained historical release branch; old version also retained as tag `v0.1.0`.
 
@@ -33,7 +35,7 @@ Historical inventory; verify with `git branch -avv` and `git worktree list` befo
 
 | Branch | Reason to retain | Worktree |
 |---|---|---|
-| `feat/mobile-android-v0` | Canonical Desktop project folder has an **uncommitted** `docs/thoughts.md` project-state/roadmap draft. The committed branch tip is already part of `develop`. | `~/Desktop/PROJECTS/CodasSol-Router` |
+| `feat/mobile-android-v0` | Canonical Desktop project folder has an **uncommitted** `docs/thoughts.md` project-state/roadmap draft. The committed branch tip is already part of `develop`. | `~/Desktop/PROJECTS/Codas` |
 | `feat/distributed-routing-v0.2` | Has uncommitted Router/backend-health, Windows installer and ngrok experiments; review and test before integration. | `~/.devspace/worktrees/CodasSol-Router-2763118f` |
 | `fix/windows-v0.2-unified` | Contains uncommitted documentation and MCP-header forwarding changes. | `~/.devspace/worktrees/CodasSol-Router-2f137a75` |
 

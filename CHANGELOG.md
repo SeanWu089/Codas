@@ -1,16 +1,21 @@
 # Changelog
 
-## Codas-mac 0.3.13 / build 17 — 2026-11-26
+## Codas name and repository — 2026-12-29
+
+- Use **Codas** for the project, repository and app. Existing clones can update their remote to `https://github.com/SeanWu089/Codas.git`.
+- Existing clients retain their service identifiers, workspace credentials and pairing data. Previous releases keep their download filenames.
+
+## Codas for macOS 0.3.13 / build 17 — 2026-11-26
 
 - Refresh the native menu popover and add local settings and enrollment guidance.
 - Preserve the existing enrollment credential and reveal it only on explicit local action; secure revocation remains unimplemented.
 - Use a provider-neutral, locally configured HTTPS health probe.
-- Restore the installed release's source baseline and align the CI installer check with the versioned archive. No Router deployment is required.
+- Restore the installed release's source baseline and align the CI installer check with the versioned archive. The service can stay running.
 
-## Codas-Router naming and Codas-mac 0.3.12 — 2026-11-23
+## Codas for macOS 0.3.12 — 2026-11-23
 
 - Unify the public project, package, interface and new build-artifact names
-  under Codas; the repository is Codas-Router and the menu app is Codas-mac.
+  under Codas.
   Retain existing protocol, credential, service and application identities
   for installed-client compatibility.
 - Publish the complete current Mac menu source, including live device and
@@ -48,7 +53,7 @@
 - Unify the Windows v0.2 package with the verified private Node +
   `@waishnav/devspace/dist/cli.js` startup path, replacing the unreliable
   npm-generated `devspace.cmd` shim for install, init, and autostart.
-- Stop only CodasSol-managed scheduled tasks/private Node processes before an
+- Stop only Codas-managed scheduled tasks/private Node processes before an
   in-place Windows upgrade, and handle empty Router roots files cleanly.
 - Pin the Mac LaunchAgent to Node's persistent executable path and tolerate
   launchd's brief label-reuse delay when reloading the Router.

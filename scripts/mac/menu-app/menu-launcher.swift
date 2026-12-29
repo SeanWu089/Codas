@@ -18,7 +18,7 @@ guard target.pathExtension == "app",
       bundle.bundleIdentifier == "com.codassol.mac",
       let executable = bundle.executableURL,
       FileManager.default.isExecutableFile(atPath: executable.path) else {
-    fail("The target is not a valid Codas-mac application.")
+    fail("The target is not a valid Codas application.")
 }
 
 let configuration = NSWorkspace.OpenConfiguration()
@@ -28,10 +28,10 @@ configuration.activates = false
 configuration.addsToRecentItems = false
 
 DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-    fail("Timed out opening the exact Codas-mac application URL.", code: 70)
+    fail("Timed out opening the exact Codas application URL.", code: 70)
 }
 NSWorkspace.shared.openApplication(at: target, configuration: configuration) { app, error in
-    if let error { fail("Cannot open Codas-mac: \(error.localizedDescription)") }
+    if let error { fail("Cannot open Codas: \(error.localizedDescription)") }
     guard let app,
           let actual = app.bundleURL?.standardizedFileURL.resolvingSymlinksInPath(),
           actual == target,

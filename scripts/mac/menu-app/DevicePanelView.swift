@@ -36,11 +36,11 @@ final class DevicePanelModel: ObservableObject {
 
     func revealEnrollmentCode() {
         guard localHealthIsFresh && router.connected else {
-            enrollmentError = "Local Router is not ready."
+            enrollmentError = "The local Codas service is not ready."
             return
         }
         do { enrollmentCode = try client.existingPairingCode(); enrollmentError = "" }
-        catch { enrollmentError = "Pairing code unavailable. Check your local Router configuration." }
+        catch { enrollmentError = "Pairing code unavailable. Check your local Codas configuration." }
     }
     @Published var selectedDeviceID: String?
     @Published var renameText = ""
@@ -169,7 +169,7 @@ final class DevicePanelModel: ObservableObject {
             devices = known.map { $0.withUnknownStatus() }
             canRenameDevices = false
             lastUpdated = nil
-            directoryMessage = router.connected ? "Device status unavailable · showing registered devices" : "Router unavailable · showing registered devices"
+            directoryMessage = router.connected ? "Device status unavailable · showing registered devices" : "Codas unavailable · showing registered devices"
         }
         updateIcon()
         devspaceManaged = await Task.detached(priority: .utility) {
@@ -345,7 +345,7 @@ struct DevicePanelView: View {
         case "linux": platform = "Linux"
         default: platform = device.platform
         }
-        return platform + " · " + (device.kind == "agent" ? "Agent" : "Router")
+        return platform + " · " + (device.kind == "agent" ? "Agent" : "Host")
     }
 
     private var networkSummary: some View {
@@ -510,7 +510,7 @@ struct DevicePanelView: View {
     private var enrollment: some View {
         VStack(alignment:.leading,spacing:12) {
             Text("Add a device").font(.system(size:18,weight:.semibold))
-            Text("Install Codas on the new device. Enter the existing Router pairing code in its settings and authorize a dedicated workspace.")
+            Text("Install Codas on the new device. Enter the existing Codas pairing code in its settings and authorize a dedicated workspace.")
                 .font(.system(size:12)).foregroundColor(codasMuted).fixedSize(horizontal:false,vertical:true)
             if let endpoint = DeviceDirectoryClient.configuredIngress()?.deletingLastPathComponent() {
                 Text("CURRENT ROUTER").font(.system(size:10,weight:.semibold)).tracking(1).foregroundColor(codasMuted)
@@ -531,7 +531,7 @@ struct DevicePanelView: View {
             if !model.enrollmentError.isEmpty {
                 Text(model.enrollmentError).font(.system(size:11)).foregroundColor(codasMuted)
             }
-            Text("This is the existing private enrollment credential, not a new or single-use code. Keep it private. Secure device removal and identity-preserving re-enrollment require Router support.")
+            Text("This is the existing private enrollment credential, not a new or single-use code. Keep it private. Secure device removal and identity-preserving re-enrollment require support from the host.")
                 .font(.system(size:10)).foregroundColor(codasMuted).fixedSize(horizontal:false,vertical:true)
         }.padding(17)
     }
@@ -584,7 +584,7 @@ struct DevicePanelView: View {
                     Text("Logs contain category, time, status and byte counts.")
                         .font(.system(size: 10)).foregroundColor(.secondary)
                 } else {
-                    Text("Request classification is unavailable on this Router.").foregroundColor(.secondary)
+                    Text("Request classification is unavailable on this host.").foregroundColor(.secondary)
                 }
             } else {
                 Text("Usage unavailable").foregroundColor(.secondary)
@@ -651,7 +651,7 @@ struct DevicePanelView: View {
                             .foregroundColor(.secondary)
                     }
                     HStack {
-                        Text("Router").font(.system(size: 12, weight: .medium))
+                        Text("Codas").font(.system(size: 12, weight: .medium))
                         Spacer()
                         Text(model.localHealthIsFresh ? (model.router.connected ? "Running" : "Offline") : "Checking…")
                             .foregroundColor(model.localHealthIsFresh && model.router.connected ? .green : .secondary)
@@ -671,13 +671,13 @@ struct DevicePanelView: View {
                             Task { await model.controlDevSpace(start: false) }
                         }
                     } message: {
-                        Text("This may disconnect Codas MCP until DevSpace is restarted. Router will not be stopped.")
+                        Text("This may disconnect Codas MCP until DevSpace is restarted. Codas will keep running.")
                     }
                 }
                 if !device.isThisDevice {
                     Divider()
                     Text("Device management").font(.system(size:12,weight:.medium))
-                    Text("Secure removal is not available on the current Router. A device's existing authorization is not revoked by hiding its record.")
+                    Text("Secure removal is not available on this host. A device's existing authorization is not revoked by hiding its record.")
                         .font(.system(size:11)).foregroundColor(codasMuted).fixedSize(horizontal:false,vertical:true)
                 }
                 if !model.actionMessage.isEmpty {
@@ -706,7 +706,7 @@ struct DevicePanelView: View {
             HStack(spacing:9) {
                 CodasPeerBadge()
                 VStack(alignment:.leading,spacing:3) {
-                    Text("Codas.").font(.system(size:19,weight:.bold)).tracking(-0.9)
+                    Text("Codas").font(.system(size:19,weight:.bold)).tracking(-0.9)
                     Text("YOUR DEVICE NETWORK").font(.system(size:9,weight:.medium)).tracking(0.5)
                         .foregroundColor(codasMuted)
                 }

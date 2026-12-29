@@ -36,13 +36,13 @@ function Resolve-RouterUrl([string]$Initial) {
   $candidate = $Initial.Trim().TrimEnd("/")
   while ($true) {
     if ([string]::IsNullOrWhiteSpace($candidate)) {
-      $candidate = (Read-Host "Router URL (example: http://ROUTER-HOST:17676)").Trim().TrimEnd("/")
+      $candidate = (Read-Host "Codas server URL (example: http://ROUTER-HOST:17676)").Trim().TrimEnd("/")
     }
     if (Test-Router $candidate) {
       return $candidate
     }
     Write-Host "Cannot reach $candidate/_codassol/health from this Windows PC." -ForegroundColor Yellow
-    $candidate = (Read-Host "Enter another Router URL").Trim().TrimEnd("/")
+    $candidate = (Read-Host "Enter another Codas server URL").Trim().TrimEnd("/")
   }
 }
 
@@ -119,7 +119,7 @@ function Resolve-AccessRoots([string]$RequestedRoots) {
 }
 
 Write-Host ""
-Write-Host "Codas Windows Router + Agent" -ForegroundColor Green
+Write-Host "Codas" -ForegroundColor Green
 Write-Host "Independent local routing: no Mac connection or administrator install required."
 
 $Roots = Resolve-AccessRoots $Roots
@@ -249,7 +249,7 @@ for ($i = 0; $i -lt 30; $i++) {
 if (-not $ready) { throw "DevSpace did not become ready on 127.0.0.1:7676." }
 Write-Host "DevSpace health check passed."
 
-Write-Step "Optional connection to another Codas Router"
+Write-Step "Optional connection to another Codas host"
 $DefaultRouterFile = Join-Path $BundleDir "router-default.txt"
 if ([string]::IsNullOrWhiteSpace($RouterUrl) -and (Test-Path $DefaultRouterFile)) {
   # A zero-byte router-default.txt returns $null in PowerShell 5.1. Never
@@ -257,23 +257,23 @@ if ([string]::IsNullOrWhiteSpace($RouterUrl) -and (Test-Path $DefaultRouterFile)
   $prefill = Get-Content $DefaultRouterFile -Raw
   $RouterUrl = ([string]$prefill).Trim()
   if (-not [string]::IsNullOrWhiteSpace($RouterUrl)) {
-    Write-Host "Trying packaged Router URL: $RouterUrl"
+    Write-Host "Trying packaged Codas server URL: $RouterUrl"
   }
 }
 $AgentConfig = Join-Path $env:USERPROFILE ".codassol\agent.json"
 $ShouldEnroll = -not $SkipEnrollment
 if ($ShouldEnroll -and [string]::IsNullOrWhiteSpace($RouterUrl)) {
-  $choice = (Read-Host "Connect to another Router now? [y/N]").Trim()
+  $choice = (Read-Host "Connect to another Codas host now? [y/N]").Trim()
   $ShouldEnroll = $choice -match '^[yY]$'
 }
 if ($ShouldEnroll -and -not [string]::IsNullOrWhiteSpace($RouterUrl) -and -not (Test-Router $RouterUrl)) {
-  Write-Host "Remote Router is offline. Continuing with the independent local Router." -ForegroundColor Yellow
+  Write-Host "The remote host is offline. Codas will continue running locally." -ForegroundColor Yellow
   $ShouldEnroll = $false
 }
 if ($ShouldEnroll) {
   $RouterUrl = Resolve-RouterUrl $RouterUrl
   if ([string]::IsNullOrWhiteSpace($PairingToken)) {
-    $PairingToken = Read-Secret "One-time pairing token from the remote Router"
+    $PairingToken = Read-Secret "One-time pairing token from the remote host"
   }
   if ([string]::IsNullOrWhiteSpace($PairingToken)) { throw "Pairing token cannot be empty." }
   & $NodeExe $AgentScript enroll --router $RouterUrl --pairing-token $PairingToken --device-id $env:COMPUTERNAME --label $env:COMPUTERNAME --roots $Roots
@@ -303,14 +303,14 @@ Write-Step "Final verification"
 if ($ShouldEnroll) {
   $agentConfigJson = Get-Content $AgentConfig -Raw | ConvertFrom-Json
   if ($agentConfigJson.routerUrl -ne $RouterUrl) {
-    throw "Agent config Router URL verification failed."
+    throw "The configured Codas server URL could not be verified."
   }
 }
 if (-not (Get-ScheduledTask -TaskName "CodasSol DevSpace" -ErrorAction SilentlyContinue)) {
   throw "The managed DevSpace scheduled task is missing."
 }
 if (-not (Get-ScheduledTask -TaskName "CodasSol Router" -ErrorAction SilentlyContinue)) {
-  throw "The managed Router scheduled task is missing."
+  throw "The scheduled task for Codas is missing."
 }
 if ((Test-Path $AgentConfig) -and -not (Get-ScheduledTask -TaskName "CodasSol Agent" -ErrorAction SilentlyContinue)) {
   throw "The managed Agent scheduled task is missing."
@@ -320,7 +320,7 @@ for ($i = 0; $i -lt 15; $i++) {
   if (Test-Router "http://127.0.0.1:17676") { $localRouterReady = $true; break }
   Start-Sleep -Seconds 1
 }
-if (-not $localRouterReady) { throw "Local independent Router did not become ready." }
+if (-not $localRouterReady) { throw "The local Codas service did not become ready." }
 
 # A stale pre-v0.2 process might still own port 17676. Verify that the
 # responding Router is this machine's actual protocol-v2 node, not just any
@@ -328,26 +328,26 @@ if (-not $localRouterReady) { throw "Local independent Router did not become rea
 $RouterCli = Join-Path $AppDir "router-cli.js"
 $LocalPeerToken = (& $NodeExe $RouterCli peer-token).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($LocalPeerToken)) {
-  throw "Unable to load this node's local Router identity."
+  throw "Unable to load this node's local Codas identity."
 }
 try {
   $LocalInfo = Invoke-RestMethod -Uri "http://127.0.0.1:17676/_codassol/peer/info" -TimeoutSec 5 -Headers @{
     Authorization = "Bearer $LocalPeerToken"
   }
   if ($LocalInfo.protocol -ne 2 -or $LocalInfo.id -ne $env:COMPUTERNAME) {
-    throw "Wrong Router identity or protocol on 127.0.0.1:17676."
+    throw "Wrong Codas identity or protocol on 127.0.0.1:17676."
   }
 } finally { $LocalPeerToken = $null }
 
 Write-Host ""
 Write-Host "Installed successfully." -ForegroundColor Green
-Write-Host "Local Router: http://127.0.0.1:17676"
+Write-Host "Local Codas service: http://127.0.0.1:17676"
 if ($ShouldEnroll) { Write-Host "Remote Agent target: $RouterUrl" }
 elseif (Test-Path $AgentConfig) { Write-Host "Existing remote Agent configuration preserved." }
 else { Write-Host "Remote Agent: not enrolled (optional)." }
 Write-Host "Node ID:    $env:COMPUTERNAME"
-Write-Host "Project root advertised to Router: $Roots"
+Write-Host "Project root advertised to Codas: $Roots"
 Write-Host "Runtime:    $InstallRoot"
 Write-Host "Private config: $AgentConfig"
 Write-Host ""
-Write-Host "The independent Router and DevSpace will start at Windows logon; Agent starts if configured."
+Write-Host "Codas and DevSpace will start at Windows logon. The agent starts if configured."

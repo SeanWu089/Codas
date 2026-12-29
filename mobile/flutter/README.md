@@ -1,4 +1,4 @@
-# Codas Android — Flutter UI
+# Codas on Android — Flutter UI
 
 This is the integrated Android application, not the standalone UI demo. Its Gradle build compiles the canonical phone service source and resources from `../android/app/src/main` (excluding the legacy MainActivity), and the new Flutter Activity bridges the existing native API. Keep the native backend canonical; do not fork the connection, permission, authentication or APK implementation.
 

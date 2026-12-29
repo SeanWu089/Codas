@@ -12,7 +12,7 @@ test("Windows package includes an independent Router and offline setup option", 
   assert.match(packageScript, /src\/\*\.js/);
   assert.match(packageScript, /runtime\/start-router\.ps1/);
   assert.match(installer, /\[switch\]\$SkipEnrollment/);
-  assert.match(installer, /Connect to another Router now/);
+  assert.match(installer, /Connect to another Codas host now/);
   assert.match(installer, /127\.0\.0\.1:17676/);
   assert.match(installer, /_codassol\/peer\/info/);
   assert.match(installer, /\(\[string\]\$prefill\)\.Trim\(\)/,

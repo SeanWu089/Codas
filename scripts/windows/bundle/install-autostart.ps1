@@ -22,9 +22,9 @@ $agentAction = New-ScheduledTaskAction -Execute $NodeExe -Argument ('"' + $Agent
 $routerAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $StartRouter + '"')
 
 Register-ScheduledTask -TaskName "CodasSol DevSpace" -Action $devspaceAction -Trigger $trigger -Settings $settings -Description "Run the private DevSpace backend for Codas on this PC." -Force | Out-Null
-Register-ScheduledTask -TaskName "CodasSol Router" -Action $routerAction -Trigger $trigger -Settings $settings -Description "Run a local independent Codas Router on this PC." -Force | Out-Null
+Register-ScheduledTask -TaskName "CodasSol Router" -Action $routerAction -Trigger $trigger -Settings $settings -Description "Run Codas locally on this PC." -Force | Out-Null
 if (Test-Path $AgentConfig) {
-  Register-ScheduledTask -TaskName "CodasSol Agent" -Action $agentAction -Trigger $trigger -Settings $settings -Description "Connect this PC to a remote Codas Router." -Force | Out-Null
+  Register-ScheduledTask -TaskName "CodasSol Agent" -Action $agentAction -Trigger $trigger -Settings $settings -Description "Connect this PC to a remote Codas host." -Force | Out-Null
 }
 
 Start-ScheduledTask -TaskName "CodasSol DevSpace"

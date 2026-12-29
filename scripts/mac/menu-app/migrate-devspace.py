@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-time, independently launched and recoverable Codas-mac cutover.
+"""One-time, independently launched and recoverable Codas cutover.
 
 Prepare is non-disruptive. The actual worker runs in launchd, outside the
 DevSpace/MCP process it needs to replace. It restores a legacy backup service
@@ -129,12 +129,12 @@ def application_resources() -> Path:
         directory = HOME / "Applications" / name / "Contents/Resources"
         if all((directory / resource).is_file() for resource in resources):
             return directory
-    raise RuntimeError("Application resources missing; install Codas-mac before migration")
+    raise RuntimeError("Application resources missing; install Codas before migration")
 
 
 def preflight() -> int:
     if not healthy():
-        raise RuntimeError("DevSpace/Router health not ready; refusing migration")
+        raise RuntimeError("DevSpace or Codas is unavailable. Migration stopped.")
     if any(loaded(label) for label in (MANAGED, RESCUE, MIGRATOR, WATCHDOG)):
         raise RuntimeError("A managed, rescue, migration, or watchdog LaunchAgent is already loaded")
     pid = legacy_pid()
@@ -243,7 +243,7 @@ def migrate() -> None:
             recover(f"Managed bootstrap failed: {result.stderr}")
             return
         if wait_healthy(40):
-            save_status("success", message="Managed DevSpace and Router backend both healthy")
+            save_status("success", message="Managed DevSpace and Codas are healthy")
         else:
             recover("Managed DevSpace did not become healthy within 40 seconds")
     except Exception as exc:

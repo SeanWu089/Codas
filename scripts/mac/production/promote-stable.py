@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Promote a tested Desktop checkout into isolated, versioned CodasSol production.
+"""Promote a tested Desktop checkout into isolated, versioned Codas production.
 
 Production Router/DevSpace/tunnel never execute directly from the Desktop.
 The only production-mutating actions are atomic current-link switching and
@@ -236,7 +236,7 @@ def promote(source, dry_run=False):
                 or endpoint.hostname.endswith(".example.com")):
             raise RuntimeError("Set CODASSOL_PUBLIC_HEALTH_URL to your HTTPS health endpoint before promotion")
     if not NODE.is_file() or not (source / "src/server.js").is_file():
-        raise RuntimeError("Missing Node binary or source Router")
+        raise RuntimeError("Missing Node binary or Codas source")
     if source == ROOT or ROOT in source.parents:
         raise RuntimeError("Production cannot be its own deployment source")
     required = ["src","test","scripts","package.json"]

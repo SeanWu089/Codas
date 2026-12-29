@@ -1,13 +1,20 @@
 # Todos
 
-## 2026-11-23 — Codas-Router and Mac release
+## 2026-12-29 — Codas naming
 
-- [x] Unify current repository, package, display and release-artifact naming as Codas / Codas-Router / Codas-mac, retaining required installation/protocol compatibility identifiers.
+- [x] NAME-02-A1 Check the repository URL, display names, existing service identifiers and Windows checkout selection in automated tests.
+- [ ] NAME-02-U1 Open the repository and the local checkout. Both show Codas. An existing clone still reaches the same history.
+- [ ] NAME-02-U2 Open a previously authorized Windows workspace. Run a known script in the existing session and a newly opened workspace. Both return the expected result once, with exit code 0.
+- [ ] NAME-02-U3 When installing a reviewed client build, check the app title and existing pairing. Opening it again should return to the same running client.
+
+## 2026-11-23 — Codas for macOS
+
+- [x] Unify Codas release branding and preserve installed identities and protocols.
 - [x] Integrate the complete Mac 0.3.12 source, stable layout, matching device-dot order, ZIP-only build, exact-path login launcher and recoverable installer.
 - [x] Add generic portable installer packaging and include focused menu regressions in the standard Mac test command.
 - [x] Verify the final source locally: 50 Node tests, the full native Mac suite, 24 offscreen dot renders, eight installer-fault cases, six migration cases, signed build and portable installer --plan. The release PR/main workflow supplies the additional hosted CI record.
 - [x] MACUI-04 / MACUI-05 — User accepted the installed rename and current visible device-order repair. This does not imply additional physical service or reboot scenarios were performed.
-- [ ] MACUI-03 — After a natural login/reboot, verify exactly one Codas-mac application at ~/Applications/Codas-mac.app and correct device order. Preserve the earlier recurrence report until this check is accepted.
+- [ ] MACUI-03 — After a natural login/reboot, verify exactly one Codas menu app at ~/Applications/Codas-mac.app and correct device order. Preserve the earlier recurrence report until this check is accepted.
 - [ ] MACCLEAN-01 — Resolve any cleanup_deferred entries from a local install through authorized access. Preserve verified backup archives; do not claim every historical application is retired when a rename or LaunchServices cleanup was denied.
 
 ## 2026-10-28 — Reconciled runtime baseline
@@ -27,7 +34,7 @@
   prepare a separate public-safe source snapshot from published history.
 - [x] Add CI coverage for `develop` and portable production-helper tests.
 - [x] Verify 53 Node tests and the initial 13 isolated Python tests, shell syntax and diff hygiene.
-- Integration gate: [PR #1](https://github.com/SeanWu089/CodasSol-Router/pull/1)
+- Integration gate: [PR #1](https://github.com/SeanWu089/Codas/pull/1)
   targets `develop`; its merge status and CI results on GitHub are authoritative.
 - [ ] Review other unpublished branch/tag histories separately before pushing;
   preserve branches containing device-specific deployment records locally.
@@ -66,7 +73,7 @@ real deployment identities and addresses in accordance with `SECURITY.md`.
 - [ ] Device Registry v1 client: local-first Tailscale-style device list with live status, device detail, and authenticated rename on Mac/Windows/Android (iOS subsequently).
 - [ ] Device onboarding: create immutable per-device enrollment identifiers for legacy hostname-based Agent IDs, including RedMagic registration. Never silently migrate existing router/device identities or workspace bindings.
 - [ ] Test device directory on two physical PCs with bidirectional trusted peer connectivity. Peer synchronization is presently covered by local multi-Router integration tests.
-- [x] Build CodasSol Mobile Android V0 as a lightweight native Kotlin control client under `mobile/android/`.
+- [x] Build Codas for Android V0 as a lightweight native Kotlin control client under `mobile/android/`.
 - [x] Verify the RedMagic physical-device path end to end: ADB authorization, debug APK build/install/launch, USB reverse tunnel, healthy Router response, failure state, and recovery.
 
 - [x] Build a minimal macOS menu bar UI that independently probes DevSpace and Router health and offers start/stop for menu-managed DevSpace only.
@@ -94,7 +101,7 @@ real deployment identities and addresses in accordance with `SECURITY.md`.
 
 - [x] 2026-10-13: Complete Mac menu v0.3.4 install/verification: move Connection into This Device detail, keep registered Windows visible independent of external checks, show live HTTPS request/payload-byte totals and rates. Windows reconnect is not a deployment prerequisite per Sean; do not expand into Windows recovery.
 
-- [x] 2026-10-14: Verify Mac through the CodasSol plugin, fix online Windows green indicator and local-row external-probe coupling; build/test/install menu v0.3.5 without restarting connection services.
+- [x] 2026-10-14: Verify Mac through the Codas plugin, fix online Windows green indicator and local-row external-probe coupling; build/test/install menu v0.3.5 without restarting connection services.
 
 - [x] 2026-10-14: Explain HTTPS request count and install clickable request categories/recent logs with private metadata, preserve pre-classification totals, reduce repeated public checks on panel opening.
 
@@ -113,15 +120,15 @@ real deployment identities and addresses in accordance with `SECURITY.md`.
 ## 2026-10-22 — Cloudflare ingress migration
 
 - [x] Configure new Cloudflare DNS/tunnel, private credential and login LaunchAgent; migrate DevSpace publicBaseUrl with backup/rollback; verify HTTPS, missing-auth rejection, PKCE OAuth and actual Mac workspace/hostname execution.
-- [ ] Switch/recreate the app-backed CodasSol connector with `https://router.example.com/mcp`, then reauthorize and perform an actual connector tool call. Existing connector migration is not complete.
+- [ ] Switch/recreate the app-backed Codas connector with `https://router.example.com/mcp`, then reauthorize and perform an actual connector tool call. Existing connector migration is not complete.
 - [ ] Before the next Router promotion, update the production deployment helper's old ngrok public-health target and validate the change.
 - [ ] Verify installed menu-app ingress monitoring against the Cloudflare route; record any old-ngrok coupling before changing it.
 - [ ] Migrate each intended Windows outbound node to the new ingress only after selecting/verifying its physical identity; preserve credentials and enrollment IDs. Not part of the verified Mac path yet.
 
 ### User acceptance — awaiting explicit user confirmation
 
-- [ ] CF-01 — In the app, connect CodasSol using `https://router.example.com/mcp` and complete existing owner-password authorization. Expected: authorization stays on the new domain and the connector connects. Status: untested; no user confirmation yet.
-- [ ] CF-02 — After CF-01, ask CodasSol to read a known Desktop project file or run hostname. Expected: returns the intended Mac result without ngrok. Status: untested by user; automated HTTPS workspace/hostname verification passed separately.
+- [ ] CF-01 — In the app, connect Codas using `https://router.example.com/mcp` and complete existing owner-password authorization. Expected: authorization stays on the new domain and the connector connects. Status: untested; no user confirmation yet.
+- [ ] CF-02 — After CF-01, ask Codas to read a known Desktop project file or run hostname. Expected: returns the intended Mac result without ngrok. Status: untested by user; automated HTTPS workspace/hostname verification passed separately.
 - [ ] CF-03 — At a convenient time, log out/in or reboot Mac, then repeat CF-02. Expected: Cloudflare tunnel starts automatically and Codas works. Status: untested; no reboot performed.
 
 

@@ -1,4 +1,4 @@
-# CodasSol-Router development rules
+# Codas development rules
 
 - Read `docs/findings.md`, `docs/thoughts.md`, `docs/todos.md`,
   `docs/git-workflow.md`, and `SECURITY.md` before substantial work.
