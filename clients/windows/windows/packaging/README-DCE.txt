@@ -26,5 +26,11 @@ to 15 seconds before dispatch. DCE_TARGET_BUSY means this request was not
 sent. If an operation has an unknown outcome, check its result before running
 it again. An active session can use this gateway change without a reinstall.
 
+Standalone.7 can request one fresh authorization when an on-time checkout,
+command or empty poll expires during local checks. This requires a compatible
+gateway. Normal requests keep one command frame. A rejected or uncertain
+execution is never sent again. Lost replies after launch still require
+checking the original session or the effects of the script.
+
 This is an unsigned acceptance build. Live full
 remote tool parity and actual installed-client takeover remain separate gates.

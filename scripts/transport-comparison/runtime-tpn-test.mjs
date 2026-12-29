@@ -59,6 +59,8 @@ const action=async(id,name,payload={},p)=>{const r=await mf.dispatchFetch(domain
 const call=(token=publicToken,body='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"codas_dce_status","arguments":{}}}')=>mf.dispatchFetch(domain+'/mcp',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','x-untrusted':'no'},body});
 const frames=[],performed=[];
 const compatibility=process.env.CODAS_TEST_SINGLE_READ_TARGET==='1';
+const slowAdmission=process.env.CODAS_TEST_SLOW_ADMISSION==='1';
+let delayNext=false,confirmationRequests=0;
 const delivered=[];
 const overlapping=Promise.withResolvers();
 let candidate,consent=true,joined=false,coreSocket;
@@ -101,8 +103,13 @@ function openSocket(url,opts){
         assert.ok(!data.includes(workspace));
         const join=JSON.parse(data);
         assert.equal(join.readFiles,1);
-        if(compatibility){delete join.readFiles;data=JSON.stringify(join);}
+        assert.equal(join.admissionRefresh,1);
+        if(compatibility){delete join.readFiles;delete join.admissionRefresh;data=JSON.stringify(join);}
         joined=true;
+      }
+      if(data!=='ping'&&JSON.parse(data).type==='tpn-refresh'){
+        confirmationRequests++;
+        assert.ok(!data.includes(workspace)&&!data.includes('payload')&&!data.includes(publicToken));
       }
       if(data!=='ping'&&JSON.parse(data).type==='control-read')reads.push(JSON.parse(data).action);
       if(data!=='ping'&&JSON.parse(data).type==='lease-refresh')outboundRefresh++;
@@ -132,6 +139,7 @@ function openSocket(url,opts){
 const rpc=async(name,args,status=200,id=randomUUID())=>{
   const started=performance.now();
   const res=await call(publicToken,JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}}));
+  assert.equal(res.headers.has('x-tpn-admission'),false);
   const data=await res.json();
   assert.equal(res.status,status,JSON.stringify(data).slice(0,200));
   if(status!==200)return data;
@@ -198,7 +206,10 @@ async function exerciseDesktop(coords){
     connectTransport:opts=>transport=startDceWssMember({...opts,openSocket}),
     localRouter:{roots:[workspace],label:'Signed fixture',workspaceToolProfile:profile,...(legacy?{remoteTaskMode:'remote-workspace-v1'}:{}),
       hasConsent:()=>consent,backendPort:backend.address().port,accessToken:async()=> 'local-fixture',
-      checkBackend:async()=>true,authorizePayload:async()=>consent}});
+      checkBackend:async()=>true,authorizePayload:async()=>{
+        if(delayNext){delayNext=false;await delay(2050);}
+        return consent;
+      }}});
   for(let n=0;n<100&&!joined;n++)await delay(25);
   assert.ok(joined);
   for(let i=0;i<50&&candidate.status().coreRole!=='candidate';i++)await delay(25);
@@ -248,10 +259,14 @@ async function exerciseDesktop(coords){
   assert.equal(workspace_id,'tpn_fixture');
   await rpc('exec_command',{workspace_id:'fixture',cmd:'fixture'},403);
   const key=randomUUID(),cmd={workspace_id,cmd:'fixture'};
-  await rpc('exec_command',cmd,200,key);
+  delayNext=slowAdmission;
+  const command=await rpc('exec_command',cmd,200,key);
+  assert.equal(command.tpn_admission_refresh,slowAdmission?1:undefined);
   await rpc('exec_command',cmd,409,key);
   await mf.unsafeEvictDurableObject('dce-wss-fixture','CodasDceJournal',{name:'codas-dce-v2-primary',webSockets:'hibernate'});
-  await rpc('write_stdin',{workspace_id,session_id:77,chars:''});
+  delayNext=slowAdmission;
+  const poll=await rpc('write_stdin',{workspace_id,session_id:77,chars:''});
+  assert.equal(poll.tpn_admission_refresh,slowAdmission?1:undefined);
   await rpc('read',{workspace_id,path:'README.md'});
   const mark=frames.length;
   const group={workspace_id,path:'a.txt',additional_files:[{path:'b.txt',limit:1},{path:'c.txt',offset:2}]};
@@ -272,9 +287,11 @@ async function exerciseDesktop(coords){
   // Keep the real WSS, OAuth recheck, journal and native admission in this test.
   const script=rpc('exec_command',{workspace_id,cmd:'fixture overlap'});
   await overlapping.promise;
+  delayNext=slowAdmission;
   const [running,reopened]=await Promise.all([script,rpc('open_workspace',open)]);
   assert.ok(running.running);
   assert.equal(reopened.workspace_id,workspace_id);
+  assert.equal(reopened.tpn_admission_refresh,slowAdmission?1:undefined);
   assert.ok(reopened.tpn_queue_ms>0);
   assert.equal(performed.filter(p=>p==='exec_command').length,2);
   await rpc('apply_patch',{workspace_id,patch:'fixture'});
@@ -282,7 +299,9 @@ async function exerciseDesktop(coords){
   await write('dce-workspace-grant.json',{...grant,signature:'invalid'});
   await rpc('exec_command',cmd,403);
   assert.deepEqual(performed,['open_workspace','exec_command','write_stdin','read','read','read','read','exec_command','open_workspace','apply_patch','show_changes']);
-  assert.deepEqual(frames,Array(10+(compatibility?3:1)).fill('tpn-call'));
+  assert.equal(confirmationRequests,slowAdmission?3:0);
+  assert.equal(frames.filter(t=>t==='tpn-refreshed').length,confirmationRequests);
+  assert.deepEqual(frames.filter(t=>t!=='tpn-refreshed'),Array(10+(compatibility?3:1)).fill('tpn-call'));
   assert.equal((await candidate.readNetworkView()).coreId,a);
   const takeover=Date.now();
   const expiry=process.env.CODAS_EXPIRE_LEASE==='1';

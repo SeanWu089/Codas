@@ -15,6 +15,13 @@ const tool = (name,description,inputSchema,readOnlyHint=false) => ({
   name,description,inputSchema,annotations:{readOnlyHint,destructiveHint:!readOnlyHint,idempotentHint:readOnlyHint}
 });
 export const groupedReadHint = 'If read offers additional_files, group 2 to 4 independent text files in this workspace. Supply the first path separately and check each file status.';
+// Only an in-flight connector checkout, command or empty poll can ask
+// for a fresh admission decision. Never renew a write to a live terminal.
+export function canRefreshAdmission(call){
+  const {name,args}=call;
+  return name==='exec_command'||name==='open_workspace'&&args.mode==='checkout'||
+    name==='write_stdin'&&(args.chars??'')===''&&args.rows===undefined&&args.columns===undefined;
+}
 export function workspaceLiteTools({multipleReads=false}={}) {
   const fileFields=()=>({path:string('Relative file path.'),offset:integer('One-based starting line.',1,1000000000),limit:integer('Maximum lines.',1,100000)});
   const readArgs={workspace_id:wid,...fileFields()};

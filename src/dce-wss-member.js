@@ -155,8 +155,12 @@ export function startDceWssMember({issuer,nodeId,secret,service,client,active,pr
             return;
           }
           if(msg.type==='control-result'){reads.get(msg.id)?.(msg);return;}
-          if(msg.type==='tpn-call'){
-            if(direct&&sessionLive())void direct.receive(msg).then(reply=>{
+          if(msg.type==='tpn-call'||msg.type==='tpn-refreshed'){
+            const sendControl=frame=>{
+              if(!sessionLive()||ws.bufferedAmount>WSS_MAX_FRAME)throw Error('direct unavailable');
+              ws.send(frame);
+            };
+            if(direct&&sessionLive())void direct.receive(msg,sendControl).then(reply=>{
               if(reply&&sessionLive())ws.send(reply);
             }).catch(()=>ws.close(1011,'direct unavailable'));
             return;

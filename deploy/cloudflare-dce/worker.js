@@ -35,9 +35,9 @@ const remoteActions=new Set(['task-submit','task-attest','task-start','task-targ
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 // Fixed diagnostic categories only. Never log URLs, request headers, query
 // parameters, RPC IDs, OAuth claims, authorization codes, or request bodies.
-function trace(stage,response,coreFailure,elapsedMs){
+function trace(stage,response,coreFailure,elapsedMs,admission){
   console.log(JSON.stringify({event:'dce_mcp_stage',stage,http:response.status,
-    core_failure:coreFailure,gateway_ms:elapsedMs}));
+    core_failure:coreFailure,gateway_ms:elapsedMs,tpn_admission:admission}));
   return response;
 }
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -222,8 +222,8 @@ export class CodasDceJournal extends DurableObject{
     ws.serializeAttachment({...ws.deserializeAttachment(),lastFrameAt:Date.now()});
     if(m.type==='lease-refresh'){this.refreshLease(ws,m);return;}
     if(m.type==='control-read'){this.controlRead(ws,m);return;}
-    if(this.probes&&['tpn-join','tpn-result'].includes(m.type)){
-      this.probes.receive(ws,m);
+    if(this.probes&&['tpn-join','tpn-result','tpn-refresh'].includes(m.type)){
+      await this.probes.receive(ws,m);
       if(m.type==='tpn-join')this.handoff?.changed();
       return;
     }
@@ -491,11 +491,21 @@ export default{async fetch(request,env,ctx){
               if(error)return trace(busy?'tpn_busy':response.headers.has('x-dce-not-sent')?'handoff_not_sent':'core_read_unavailable',
                 modern?await modernMcpResponse(payload,error):error);
             }
+            // The private broker only sets allowlisted admission categories.
+            // Keep them in stage telemetry, never in an external error body.
+            let admission;
+            if(localCheck&&response.status===403&&response.headers.has('x-tpn-admission')){
+              admission=response.headers.get('x-tpn-admission');
+              const clean=new Headers(response.headers);
+              clean.delete('x-tpn-admission');
+              response=new Response(response.body,{status:response.status,headers:clean});
+            }
             const direct=localCheck&&response.headers.get('x-tpn-direct')==='1';
             if(direct){
               const reply=await response.json();
               const sc=reply.result?.structuredContent;
               if(sc?.tpn_route==='direct'){
+                if(sc.tpn_admission_refresh===1)admission='refreshed';
                 sc.tpn_gateway_ms=Date.now()-entered;
                 if(connectorEnabled(env))sc.tpn_entered_ms=entered;
                 sc.tpn_oauth_ms=Number(response.headers.get('x-tpn-oauth-ms'));
@@ -509,7 +519,7 @@ export default{async fetch(request,env,ctx){
               const elapsed = Date.now()-entered;
               return trace('core_dispatch',output,await classifyDceCoreFailure(output),elapsed);
             }
-            return trace(direct?'tpn_direct':localCheck?'tpn_rejected':'core_dispatch',output);}catch{return trace('core_dispatch_unknown',json({error:'upstream_outcome_unknown',message:'The request may have executed. Check its result before submitting another request.'},502));}
+            return trace(direct?'tpn_direct':localCheck?'tpn_rejected':'core_dispatch',output,undefined,undefined,admission);}catch{return trace('core_dispatch_unknown',json({error:'upstream_outcome_unknown',message:'The request may have executed. Check its result before submitting another request.'},502));}
         }
         // Reuse the existing stable discovery metadata, without an upstream.
         return await createDceMcpIngress({publicOrigin:env.DCE_MCP_GATEWAY_ORIGIN,sharedIssuerVerified:true,readRoute:async()=>null})(request);

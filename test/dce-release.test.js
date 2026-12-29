@@ -8,10 +8,10 @@ test('Windows Workspace Lite build, installer and published artifact share one v
   const [build,setup,workflow]=await Promise.all([
     read(root+'build-agent.ps1'),read(root+'CodasWindowsAgent.iss'),
     read('.github/workflows/windows-dce-workspace-tools.yml')]);
-  const version='0.2.0-dce-standalone.6';
-  const name='Codas-Windows-DCE-0.2.0-standalone.6-x64-Setup';
+  const version='0.2.0-dce-standalone.7';
+  const name='Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup';
   assert.ok(build.includes("if ($DceWorkspaceTools) { '"+version+"' }"));
-  assert.ok(build.includes('if ($DceWorkspaceTools) { 16 }'));
+  assert.ok(build.includes('if ($DceWorkspaceTools) { 17 }'));
   assert.ok(build.includes("'"+name+".exe'"));
   assert.ok(setup.includes('#define AppVersion "'+version+'"'));
   assert.ok(setup.includes('#define OutputName "'+name+'"'));
@@ -25,6 +25,10 @@ test('Windows Workspace Lite build, installer and published artifact share one v
   }
   assert.ok(workflow.includes('clients/windows/runtime/test/session-reader.test.mjs'));
   assert.ok(workflow.includes('test/tpn-queue.test.js'));
+  assert.equal(workflow.split('test/tpn-admission.test.js').length-1,2);
+  for(const file of ['tpn-target','tpn-broker','dce-wss-member','dce-workspace-tools']){
+    assert.ok(workflow.includes("'network-router/src/"+file+".js'"));
+  }
   assert.ok(workflow.includes("$manifest.version -ne '"+version+"'"));
 });
 

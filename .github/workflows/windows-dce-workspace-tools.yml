@@ -1,7 +1,7 @@
 name: Windows DCE Workspace Lite candidate
 on:
   push:
-    branches: [review/windows-dce-standalone-6-20261228]
+    branches: [review/windows-dce-standalone-7-20261229]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --omit=optional
           if ($LASTEXITCODE -ne 0) { throw 'Router dependency installation failed' }
-          node --test clients/windows/runtime/test/runtime-session.test.mjs clients/windows/runtime/test/runtime-bridge-native.test.mjs clients/windows/runtime/test/network-state-acl.test.mjs clients/windows/runtime/test/network-native-integration.test.mjs clients/windows/runtime/test/session-reader.test.mjs clients/windows/runtime/test/dce-native-storage.test.mjs clients/windows/runtime/test/dce-gateway-clock.test.mjs clients/windows/runtime/test/dce-workspace-access.test.mjs clients/windows/runtime/test/dce-owner-session.test.mjs test/tpn-queue.test.js test/dce-release.test.js test/dce-production-issuer.test.js test/dce-production-profile.test.js test/dce-desktop-candidate.test.js test/dce-workspace-tool-policy.test.js test/dce-workspace-router.test.js test/dce-existing-state.test.js test/dce-mobile-core-compat.test.js
+          node --test clients/windows/runtime/test/runtime-session.test.mjs clients/windows/runtime/test/runtime-bridge-native.test.mjs clients/windows/runtime/test/network-state-acl.test.mjs clients/windows/runtime/test/network-native-integration.test.mjs clients/windows/runtime/test/session-reader.test.mjs clients/windows/runtime/test/dce-native-storage.test.mjs clients/windows/runtime/test/dce-gateway-clock.test.mjs clients/windows/runtime/test/dce-workspace-access.test.mjs clients/windows/runtime/test/dce-owner-session.test.mjs test/tpn-queue.test.js test/tpn-admission.test.js test/dce-release.test.js test/dce-production-issuer.test.js test/dce-production-profile.test.js test/dce-desktop-candidate.test.js test/dce-workspace-tool-policy.test.js test/dce-workspace-router.test.js test/dce-existing-state.test.js test/dce-mobile-core-compat.test.js
           if ($LASTEXITCODE -ne 0) { throw 'Native candidate preflight failed' }
   backend-vendor:
     needs: native-acl-gate
@@ -263,7 +263,7 @@ jobs:
         run: |
           & (Join-Path $env:CODAS_NODE_HOME 'npm.cmd') ci --ignore-scripts --omit=optional
           if ($LASTEXITCODE -ne 0) { throw 'Router dependency installation failed' }
-          & (Join-Path $env:CODAS_NODE_HOME 'node.exe') --test clients/windows/runtime/test/runtime-session.test.mjs clients/windows/runtime/test/runtime-bridge-native.test.mjs clients/windows/runtime/test/network-state-acl.test.mjs clients/windows/runtime/test/network-native-integration.test.mjs clients/windows/runtime/test/session-reader.test.mjs clients/windows/runtime/test/dce-native-storage.test.mjs clients/windows/runtime/test/dce-gateway-clock.test.mjs clients/windows/runtime/test/dce-workspace-access.test.mjs clients/windows/runtime/test/dce-owner-session.test.mjs test/tpn-queue.test.js test/dce-release.test.js test/dce-production-issuer.test.js test/dce-production-profile.test.js test/dce-desktop-candidate.test.js test/dce-workspace-tool-policy.test.js test/dce-workspace-router.test.js test/dce-existing-state.test.js test/dce-mobile-core-compat.test.js
+          & (Join-Path $env:CODAS_NODE_HOME 'node.exe') --test clients/windows/runtime/test/runtime-session.test.mjs clients/windows/runtime/test/runtime-bridge-native.test.mjs clients/windows/runtime/test/network-state-acl.test.mjs clients/windows/runtime/test/network-native-integration.test.mjs clients/windows/runtime/test/session-reader.test.mjs clients/windows/runtime/test/dce-native-storage.test.mjs clients/windows/runtime/test/dce-gateway-clock.test.mjs clients/windows/runtime/test/dce-workspace-access.test.mjs clients/windows/runtime/test/dce-owner-session.test.mjs test/tpn-queue.test.js test/tpn-admission.test.js test/dce-release.test.js test/dce-production-issuer.test.js test/dce-production-profile.test.js test/dce-desktop-candidate.test.js test/dce-workspace-tool-policy.test.js test/dce-workspace-router.test.js test/dce-existing-state.test.js test/dce-mobile-core-compat.test.js
           if ($LASTEXITCODE -ne 0) { throw 'Native candidate preflight failed' }
       - name: Install verified Inno Setup
         shell: pwsh
@@ -286,16 +286,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Full candidate build failed' }
           $bundle = 'build/windows/x64/runner/Release/runtime'
           $manifest = Get-Content -Raw "$bundle/release-manifest.json" | ConvertFrom-Json
-          if ($manifest.version -ne '0.2.0-dce-standalone.6' -or !$manifest.dceStandalone -or !$manifest.workspaceToolsSupported -or !$manifest.devspaceBundled) { throw 'Incomplete runtime manifest' }
-          foreach ($name in @('node.exe','desktop-runtime-bridge.mjs','dce-workspace-grant-import.mjs','dce-gateway-clock.mjs','dce-workspace-access.mjs','dce-owner-session.mjs','network-router/src/tpn-broker.js','network-router/src/dce-workspace-tool-policy.js','devspace/node_modules/@waishnav/devspace/dist/cli.js')) {
+          if ($manifest.version -ne '0.2.0-dce-standalone.7' -or !$manifest.dceStandalone -or !$manifest.workspaceToolsSupported -or !$manifest.devspaceBundled) { throw 'Incomplete runtime manifest' }
+          foreach ($name in @('node.exe','desktop-runtime-bridge.mjs','dce-workspace-grant-import.mjs','dce-gateway-clock.mjs','dce-workspace-access.mjs','dce-owner-session.mjs','network-router/src/tpn-broker.js','network-router/src/tpn-target.js','network-router/src/dce-wss-member.js','network-router/src/dce-workspace-tools.js','network-router/src/dce-workspace-tool-policy.js','devspace/node_modules/@waishnav/devspace/dist/cli.js')) {
             if (!(Test-Path (Join-Path $bundle $name))) { throw "Missing $name" }
           }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: Codas-Windows-DCE-Workspace-Lite-Setup
           path: |
-            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.6-x64-Setup.exe
-            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.6-x64-Setup.exe.sha256
+            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup.exe
+            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup.exe.sha256
           if-no-files-found: error
       - name: Build independent debug renderer; preserve the Release runtime
         shell: pwsh

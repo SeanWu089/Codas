@@ -1,8 +1,8 @@
 #ifdef DceStandalone
   #define AppName "Codas DCE"
   #ifdef DceWorkspaceTools
-    #define AppVersion "0.2.0-dce-standalone.6"
-    #define OutputName "Codas-Windows-DCE-0.2.0-standalone.6-x64-Setup"
+    #define AppVersion "0.2.0-dce-standalone.7"
+    #define OutputName "Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup"
   #else
     #define AppVersion "0.2.0-dce-standalone.1"
     #define OutputName "Codas-Windows-DCE-0.2.0-standalone.1-x64-Setup"

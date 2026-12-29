@@ -4,11 +4,12 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}
 import {probeName} from './tpn-probe.js';
 import {parseMcpResponseBody} from './mcp-routing.js';
 import {createHash,randomUUID} from 'node:crypto';
-import {parseWorkspaceLiteCall,workspaceCallGuidance,groupedReadHint} from './dce-workspace-tools.js';
+import {parseWorkspaceLiteCall,canRefreshAdmission,workspaceCallGuidance,groupedReadHint} from './dce-workspace-tools.js';
 import {collectFileReads,matchesFileGroup} from './dce-read-group.js';
 import {WSS_MAX_RESPONSE_BODY,readWssBody,decodeWssBody,encodeWssMessage,validMessageId,unknownOutcome,unavailable} from './dce-wss-protocol.js';
 const offline=()=>Response.json({error:'tpn_target_unavailable'},{status:503,headers:{'cache-control':'no-store'}});
 const deny=()=>Response.json({error:'tpn_denied'},{status:403});
+const refusalReasons=new Set(['capacity','busy','arrival','policy','expired','backend','exception']);
 const connectorGuidance=workspaceCallGuidance+' '+groupedReadHint;
 const timingFields=['admit','prepare','backend','observe','total'];
 function addTargetTiming(sc,timing){
@@ -119,6 +120,35 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
     const stored=journal.lookup(key);
     return stored?.node===binding.node&&stored.digest===binding.digest;
   }
+  // One metadata-only challenge, on this socket, before the original
+  // operation starts. The pending turn and its durable reservation stay held.
+  async function refresh(socket,msg,p){
+    const r=p.renew;
+    if(!r||p.asked||msg.operation!==p.operation||msg.node!==r.node||
+       msg.issued!==p.issued||!validMessageId(msg.challenge)||msg.reply||msg.denied)return;
+    p.asked=true;
+    const {id,session,operation,challenge,node}=msg;
+    const limit=p.issued+5000;
+    const live=()=>pending.get(id)===p&&sessions.get(socket)===session&&
+      socket.deserializeAttachment()?.tpnSession===session&&socketFor(node)===socket;
+    let issued;
+    try{
+      if(live()&&r.valid()&&clock()>p.issued&&clock()<limit){
+        const refusal=await checkUntil(r.signal,r.check,limit-clock());
+        if(refusal===null&&live()&&r.valid()){
+          const now=clock();
+          if(now>p.issued&&now<limit)issued=now;
+        }
+        else if(refusal?.status===401)p.refusal=refusal;
+      }
+    }catch{} // No positive confirmation on an unavailable grant check.
+    try{
+      if(!live())return;
+      p.confirmed=issued!==undefined;
+      socket.send(encodeWssMessage({type:'tpn-refreshed',id,session,node,operation,
+        challenge,previous:p.issued,issued,denied:!p.confirmed}));
+    }catch{if(pending.get(id)===p)p.finish(unknownOutcome());}
+  }
   function receive(socket,msg){
     const node=socket.deserializeAttachment()?.nodeId;
     if(msg.type==='tpn-join'){
@@ -126,6 +156,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
         if(msg.signedDigest!==undefined&&!(typeof msg.signedDigest==='string'&&/^[a-f0-9]{64}$/.test(msg.signedDigest)))return;
         sessions.set(socket,msg.session);
         socket.serializeAttachment?.({...socket.deserializeAttachment(),tpnSession:msg.session,desktop:msg.desktop===true,
+          admissionRefresh:msg.desktop===true&&msg.admissionRefresh===1?1:undefined,
           readFiles:msg.desktop===true&&msg.readFiles===1?1:undefined,signedDigest:msg.signedDigest});
       }
       return;
@@ -133,8 +164,14 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
     const p=pending.get(msg.id);
     if(!p||socket!==p.socket||sessions.get(socket)!==msg.session)return;
     try{
+      if(msg.type==='tpn-refresh')return refresh(socket,msg,p);
       if(p.operation&&core()?.epoch!==p.epoch||!current(node,socket,p.digest)||p.end<=clock())return p.finish(unknownOutcome());
-      if(msg.denied)return p.finish(deny());
+      if(msg.denied){
+        const rejected=p.refusal??deny();
+        if(p.renew&&refusalReasons.has(msg.reason))rejected.headers.set('x-tpn-admission',msg.reason);
+        return p.finish(rejected);
+      }
+      if(p.asked&&!p.confirmed)return p.finish(unknownOutcome());
       const reply=msg.reply;
       if(reply?.jsonrpc!=='2.0'||reply.id!==p.rpcId||!reply.result||
          p.grouped&&!matchesFileGroup(reply,p.grouped))return p.finish(unknownOutcome());
@@ -159,6 +196,8 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
         sc.tpn_wss_ms=clock()-p.issued;
         if(p.plugin){
           sc.tpn_queue_ms=p.queueMs;
+          delete sc.tpn_admission_refresh;
+          if(p.confirmed)sc.tpn_admission_refresh=1;
           addTargetTiming(sc,msg.timing);
         }
         if(p.grouped)sc.tpn_read_mode='single_frame';
@@ -221,7 +260,11 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
         // online check. Subsequent frames still have independent receipts.
         if(group?.parent){group.receipt=receipt;receipt=null;}
       }
-      const frame=encodeWssMessage({operation,type:'tpn-call',node,session,digest,id,issued,payload});
+      const renew=plugin&&operation&&!group&&typeof recheck==='function'&&canRefreshAdmission(call)&&
+        socket.deserializeAttachment()?.admissionRefresh===1?
+        {node,valid,signal:request.signal,check:recheck}:null;
+      const frame=encodeWssMessage({operation,type:'tpn-call',node,session,digest,id,issued,payload,
+        ...(renew?{admissionRefresh:1}:{})});
       return new Promise(resolve=>{
         const timer=setTimeout(()=>finish(unknownOutcome()),Math.max(1,end-clock()));
         function finish(response){
@@ -230,7 +273,7 @@ export function tpnBroker({socketFor,grantFor,core,findBinding,journal,clock=Dat
           catch{return resolve(unknownOutcome());}
           resolve(response);
         }
-        pending.set(id,{finish,operation,plugin,queueMs,reserveMs,epoch,actor,open,grouped,socket,digest,end,issued,rpcId:payload.id});
+        pending.set(id,{finish,operation,renew,plugin,queueMs,reserveMs,epoch,actor,open,grouped,socket,digest,end,issued,rpcId:payload.id});
         try{socket.send(frame);}catch{finish(unknownOutcome());}
       });
     }
