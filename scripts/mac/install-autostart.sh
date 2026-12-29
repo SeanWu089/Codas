@@ -96,6 +96,6 @@ for _ in {1..30}; do
   sleep 0.3
 done
 
-echo "LaunchAgent installed, but Router health check failed." >&2
+echo "LaunchAgent installed, but the Codas health check failed." >&2
 exit 1
 

@@ -12,7 +12,7 @@ Requires Android 11+ (API 30). This preview retains package ID
 
 ## On the phone
 
-1. Install the APK and enter the owner's HTTPS Router origin (a `/mcp` URL is
+1. Install the APK and enter the owner's HTTPS Codas address (a `/mcp` URL is
    also accepted). Enter the existing pairing code for first enrollment.
 2. Turn on **允许 Codas 访问手机**. Allow notifications for the persistent
    session indicator and stop action. Pairing exchanges the enrollment code
@@ -38,7 +38,7 @@ Use device discovery to obtain the **explicit phone device ID**, then:
 with `open_workspace`. The phone returns a stable workspace ID and its tool
 instructions. `exec_command` is a compatibility envelope for a native operation
 API here, **not an Android shell**. Other DevSpace file/process tools are rejected.
-Preview.3 requires the optional stream-lease extension in this branch: a ready event supplies a stream ID, server time and 90-second lease; the phone acknowledges that exact stream every 20 seconds. An expired stream is removed before a new consumer is admitted, and old acknowledgements cannot renew its replacement. Legacy desktop SSE clients retain their existing behavior. Upgrade the Router through its guarded production release workflow before using preview.3. Server time anchors the initial-session job cutoff so ordinary phone clock differences do not cause every new job to be rejected. Temporary HTTP 409 consumer conflicts retry; they do not disable the access switch.
+Preview.3 requires the optional stream-lease extension in this branch: a ready event supplies a stream ID, server time and 90-second lease; the phone acknowledges that exact stream every 20 seconds. An expired stream is removed before a new consumer is admitted, and old acknowledgements cannot renew its replacement. Legacy desktop SSE clients retain their existing behavior. Upgrade the Codas service through its guarded production release workflow before using preview.3. Server time anchors the initial-session job cutoff so ordinary phone clock differences do not cause every new job to be rejected. Temporary HTTP 409 consumer conflicts retry; they do not disable the access switch.
 
 Use the returned `workspace_id` and one of these `cmd` values:
 

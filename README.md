@@ -206,8 +206,8 @@ Check Codas and get the pairing token:
 
 ```bash
 curl http://127.0.0.1:17676/_codassol/health
-npm run router:lan
-npm run router:pairing-token --silent
+npm run codas:lan
+npm run codas:pairing-token --silent
 ```
 
 ### Set up Windows
@@ -236,7 +236,7 @@ It intentionally does **not** expose the whole `C:\` system drive by default.
 Verify from the host:
 
 ```bash
-npm run router:agents --silent
+npm run codas:agents --silent
 ```
 
 Full Windows details: [`docs/windows-setup.md`](docs/windows-setup.md)

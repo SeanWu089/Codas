@@ -1,5 +1,6 @@
 param(
   [Parameter(Mandatory = $true)]
+  [Alias('CodasUrl')]
   [string]$RouterUrl,
 
   [string]$PairingToken = "",

@@ -433,7 +433,7 @@ struct DevicePanelView: View {
     private var listing: some View {
         VStack(alignment: .leading, spacing: 0) {
             networkSummary
-            sectionTitle("THIS DEVICE", trailing: model.local.kind == "router" ? "ROUTER" : "AGENT")
+            sectionTitle("THIS DEVICE", trailing: model.local.kind == "router" ? "CODAS HOST" : "AGENT")
             surface { deviceRow(model.local) }
             sectionTitle("OTHER DEVICES", trailing: String(format:"%02d",model.others.count))
             surface {
@@ -513,7 +513,7 @@ struct DevicePanelView: View {
             Text("Install Codas on the new device. Enter the existing Codas pairing code in its settings and authorize a dedicated workspace.")
                 .font(.system(size:12)).foregroundColor(codasMuted).fixedSize(horizontal:false,vertical:true)
             if let endpoint = DeviceDirectoryClient.configuredIngress()?.deletingLastPathComponent() {
-                Text("CURRENT ROUTER").font(.system(size:10,weight:.semibold)).tracking(1).foregroundColor(codasMuted)
+                Text("CODAS ADDRESS").font(.system(size:10,weight:.semibold)).tracking(1).foregroundColor(codasMuted)
                 Text(endpoint.absoluteString).font(.system(size:11,design:.monospaced)).textSelection(.enabled)
                     .fixedSize(horizontal:false,vertical:true)
             }

@@ -36,7 +36,7 @@ function Resolve-RouterUrl([string]$Initial) {
   $candidate = $Initial.Trim().TrimEnd("/")
   while ($true) {
     if ([string]::IsNullOrWhiteSpace($candidate)) {
-      $candidate = (Read-Host "Codas server URL (example: http://ROUTER-HOST:17676)").Trim().TrimEnd("/")
+      $candidate = (Read-Host "Codas server URL (example: http://CODAS-HOST:17676)").Trim().TrimEnd("/")
     }
     if (Test-Router $candidate) {
       return $candidate

@@ -8,6 +8,12 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "codas:init": "node src/router-cli.js init",
+    "codas:pairing-token": "node src/router-cli.js pairing-token",
+    "codas:peer-token": "node src/router-cli.js peer-token",
+    "codas:admin-token": "node src/router-cli.js admin-token",
+    "codas:agents": "node src/router-cli.js agents",
+    "codas:lan": "node src/router-cli.js lan",
     "router:init": "node src/router-cli.js init",
     "router:pairing-token": "node src/router-cli.js pairing-token",
     "router:peer-token": "node src/router-cli.js peer-token",

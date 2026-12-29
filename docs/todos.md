@@ -6,6 +6,7 @@
 - [ ] NAME-02-U1 Open the repository and the local checkout. Both show Codas. An existing clone still reaches the same history.
 - [ ] NAME-02-U2 Open a previously authorized Windows workspace. Run a known script in the existing session and a newly opened workspace. Both return the expected result once, with exit code 0.
 - [ ] NAME-02-U3 When installing a reviewed client build, check the app title and existing pairing. Opening it again should return to the same running client.
+- [ ] NAME-02-U4 In a current checkout, run `npm run codas:lan --silent`. Expect the same local addresses as in an existing script. Check the Codas host and address labels in the next Mac menu build.
 
 ## 2026-11-23 — Codas for macOS
 

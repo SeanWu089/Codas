@@ -13,7 +13,7 @@ if launchctl print "gui/$UID_VALUE/$LABEL" >/dev/null 2>&1; then
 fi
 
 if [[ ! -f "$PID_FILE" ]]; then
-  echo "No manually managed Router process found."
+  echo "No manually managed Codas service found."
   exit 0
 fi
 

@@ -34,7 +34,7 @@ retrieve its **peer token** (different from the Agent pairing token):
 
 ```sh
 # macOS, from the repository:
-npm run router:peer-token --silent
+npm run codas:peer-token --silent
 
 # Windows, using the installed Node runtime and Codas service:
 # %LOCALAPPDATA%\CodasSol\Agent\node\node.exe
@@ -80,12 +80,12 @@ between non-loopback peers is rejected unless explicitly allowed via
 
 ## How it behaves
 
-- Every Router knows its local roots and probes its configured peers.
+- Each Codas node knows its local roots and probes its configured peers.
 - `open_workspace` selects the best online root as in v0.1, failing closed on
   ambiguity or offline owners; peer OAuth belongs to the executing node.
 - Once opened, the owner also saves the workspace binding locally. A new
-  Router can query live peers to recover otherwise unknown owner bindings.
-- If the Mac is switched off, an online Windows Router can still accept
+  node can query live peers to recover otherwise unknown owner bindings.
+- If the Mac is switched off, an online Windows node can still accept
   Windows MCP requests and access Windows workspaces.
 - No request is silently replayed on another device after a failed command.
 
@@ -97,9 +97,9 @@ filesync, or powering on sleeping computers.
 
 ## Verification boundaries
 
-`npm test` includes a two-Router integration case: open a Windows workspace
-through a Mac Router, shut down the Mac Router, then read that workspace
-directly through the Windows Router. A real two-device deployment with
+The two-node `npm test` case opens a Windows workspace through Codas on
+a Mac, stops the service on the Mac, then reads the same workspace directly
+through Codas on Windows. A real two-device deployment with
 network firewall, OAuth and Windows Scheduled Tasks must be tested before
 publishing v0.2 as generally available.
 
@@ -107,7 +107,7 @@ publishing v0.2 as generally available.
 
 The device directory is separate from the routing table and persists in the
 private state directory as `devices.json`. It remembers registered/local and
-trusted-peer-discovered devices when they are offline. Every Router has a
+trusted-peer-discovered devices when they are offline. Each Codas node has a
 persisted `installationId` for collision detection. Existing route IDs are
 **not** silently changed, and a display-name change never changes a workspace
 binding or grants remote execution rights.
@@ -116,15 +116,15 @@ binding or grants remote execution rights.
 `id`, `installationId`, `name`, `platform`, `kind`, `status`,
 `backendReachable`, `lastSeenAt` and `isThisDevice` fields. `status` can be
 `online`, `degraded`, `offline`, or `unknown` (known by catalog, but not directly
-reachable from this Router). This API is protected by a **separate local admin
+reachable from this node). This API is protected by a **separate local admin
 token**; Agent pairing/heartbeat and peer bearer tokens do not authorize GUI
 renames.
 
-Retrieve the secret on the **Router you want to use** via
-`npm run router:admin-token --silent`. Example from a trusted local shell:
+Retrieve the secret on the **Codas host you want to use** via
+`npm run codas:admin-token --silent`. Example from a trusted local shell:
 
 ```sh
-TOKEN="$(npm run router:admin-token --silent)"
+TOKEN="$(npm run codas:admin-token --silent)"
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:17676/_codassol/devices
 curl -X PATCH -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -134,13 +134,13 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" \
 
 Do not paste this token into public logs or check it into Git. Remote clients
 must first be securely paired/authorized; do not expose the endpoint over raw
-public HTTP. A rename is persisted locally before the Router makes a best-effort
+public HTTP. A rename is persisted locally before the node makes a best-effort
 immediate publication to trusted peers; the response includes `sync.attempted`
-and `sync.delivered`. Authenticated Peer Routers independently exchange
+and `sync.delivered`. Authenticated peers independently exchange
 snapshots over `GET/POST /_codassol/peer/catalog` during their usual health
 probes and use deterministic Lamport revisions to reconcile conflicting edits.
 If nodes are disconnected, **temporary divergence is unavoidable**; names
 converge when reachable peers exchange snapshots again. Peer list discovery,
 per-client pairing UI, revoke/reset flows and a genuinely push-driven UI are
 separate stages. A device discovered through another peer is **display-only**
-until that Router is explicitly authorized to route to it.
+until that node is explicitly authorized to route to it.
