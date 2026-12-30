@@ -41,7 +41,8 @@ void main() {
       CodasDesktop(probe: () async => LocalHealth.unavailable),
     );
     await tester.pump();
-    expect(find.text('未检测到本机 Router（非必需）'), findsOneWidget);
+    expect(find.text('未检测到本机 Codas 服务（非必需）'), findsOneWidget);
+    expect(tester.widget<MaterialApp>(find.byType(MaterialApp)).title, 'Codas');
     expect(find.text('SSE 会话未验证'), findsOneWidget);
     expect(find.text('本地服务不可用'), findsNothing);
     await tester.pumpWidget(const SizedBox());

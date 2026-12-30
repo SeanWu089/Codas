@@ -121,6 +121,35 @@ async function requestApproval(job, root, mode) {
   catch { return false; }
   return canApprove({enabled:!stopping,connected,expiresAt:job.expiresAt});
 }
+const loginDir=path.join(localBase,'CodasWindowsDceRuntime','network-v2');
+const loginFile=path.join(loginDir,'owner-login.json');
+async function accountDigest(){
+  const ps=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const {stdout}=await promisify(execFile)(ps,['-NoProfile','-NonInteractive','-Command',
+    '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],{windowsHide:true,timeout:8000});
+  if(!/^S-1-\d+(-\d+)+$/.test(stdout.trim()))fail('DCE_LOCAL_CONSENT_REQUIRED');
+  return (await import('node:crypto')).createHash('sha256').update(stdout.trim()).digest('hex');
+}
+async function savedLogin(){
+  const {createWindowsPrivateDirectoryAdapter}=await import('./network-state-acl.mjs');
+  await createWindowsPrivateDirectoryAdapter({appFolder:'CodasWindowsDceRuntime',batchRead:true})(loginDir,{create:false});
+  const info=await lstat(loginFile);
+  if(!info.isFile()||info.nlink!==1||info.size>16384)fail('DCE_LOCAL_CONSENT_REQUIRED');
+  return JSON.parse(await readFile(loginFile,'utf8'));
+}
+let saving;
+async function explicitStop(){
+  if(dceOnly){
+    stopping=true;active=false;
+    try{
+      await saving?.catch(()=>{});
+      const {unlink}=await import('node:fs/promises');
+      await unlink(loginFile).catch(e=>{if(e.code!=='ENOENT')throw e;});
+    }catch{send({type:'error',code:'DCE_STOP_UNVERIFIED'});}
+    stopping=false;
+  }
+  await stop();
+}
 async function start(message) {
   if(active || stopping) return;
   active=true;
@@ -129,7 +158,15 @@ async function start(message) {
   try {
     if(process.platform!=='win32') fail('WINDOWS_REQUIRED');
     const ownerStart=message.type==='owner-start';
-    if(ownerStart){
+    const resume=message.type==='login-resume';
+    let saved;
+    if(resume){
+      if(!dceOnly||!manifest.workspaceToolsSupported||message.localConsent!==undefined||
+         message.authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
+      saved=await savedLogin();
+      message.endpoint=saved.request.issuer;
+      message.workspace=saved.request.roots[0];
+    }else if(ownerStart){
       if(!dceOnly||message.localConsent!==undefined||!message.hostChallenge||
           !message.ownerSession||message.authorizationMode!=='session-v1'||
           manifest.workspaceToolsSupported!==true)fail('DCE_LOCAL_CONSENT_REQUIRED');
@@ -146,7 +183,7 @@ async function start(message) {
     store=dceOnly?localStore:pinnedConfigStore(localStore,origin);
     const roots=await validateWorkspace(message.workspace);
     const root=roots[0];
-    let config=await readPaired();
+    let config=dceOnly&&workspaceToolProfile?null:await readPaired();
     if(config) {
       if((!dceOnly&&config.routerUrl!==origin) || config.devspace?.baseUrl!==LEGACY_URL ||
           config.device?.platform!=='win32' || !Array.isArray(config.device.roots) || !config.device.roots.length ||
@@ -161,7 +198,7 @@ async function start(message) {
     const {createWindowsPrivateDirectoryAdapter}=await import('./network-state-acl.mjs');
     let verify=createWindowsPrivateDirectoryAdapter({appFolder:'CodasWindowsNetworkPreview',batchRead:true});
     if(dceOnly){
-      if(!config||authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
+      if((!config&&!workspaceToolProfile)||authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
       const {existingDceSelection}=await import('./network-router/src/dce-existing-state.js');
       const selected=await existingDceSelection({localAppData:process.env.LOCALAPPDATA,
         verifyPrivateDirectory:appFolder=>createWindowsPrivateDirectoryAdapter({appFolder,isolatedBeta:true,batchRead:true,sessionReader:true})});
@@ -183,6 +220,16 @@ async function start(message) {
         const {verifyWindowsOwnerSession}=await import('./dce-owner-session.mjs');
         await verifyWindowsOwnerSession({proof:message.ownerSession,challenge:message.hostChallenge,
           selected,roots,label:os.hostname().toLowerCase(),adapter:ownerAuthorization,clock:gatewayClock});
+        if(stopping)return;
+      }
+      if(resume||(ownerStart&&message.loginApproval)){
+        if(!ownerAuthorization||!gatewayClock||roots.length!==1||
+           !equalPath(roots[0],path.join(os.homedir(),'Desktop')))fail('DCE_LOCAL_CONSENT_REQUIRED');
+        const {verifyLoginActivation,verifySavedLogin}=await import('./dce-owner-session.mjs');
+        const options={selected,roots,label:os.hostname().toLowerCase(),adapter:ownerAuthorization,
+          account:await accountDigest(),clock:gatewayClock,challenge:message.hostChallenge};
+        if(resume)await verifySavedLogin({...options,proof:saved});
+        else await verifyLoginActivation({...options,proof:message.loginApproval});
         if(stopping)return;
       }
       // Fail before starting the backend if the previous member still owns
@@ -213,7 +260,7 @@ async function start(message) {
       const candidateProfile=JSON.parse(await readFile(candidateFile,'utf8'));
       candidateMode=desktopCandidateMode(candidateProfile)==='local-router';
       if(candidateMode){
-        if(!config||authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
+        if((!config&&!(dceOnly&&workspaceToolProfile))||authorizationMode!=='session-v1')fail('DCE_LOCAL_CONSENT_REQUIRED');
         if(stopping)return;
         const {startDceDesktopCandidate}=await import('./network-router/src/dce-desktop-candidate.js');
         const {DevSpaceLocalOAuth}=await import('./network-router/src/devspace-local-auth.js');
@@ -233,6 +280,12 @@ async function start(message) {
         if(stopping){await coreCandidate.stop();return;}
         // Publish status independently of the renderer. Match the Mac DCE
         // signed-ledger display rather than the old SSE coordinator view.
+        if(ownerStart&&message.loginApproval){
+          saving=writeFile(loginFile,JSON.stringify(message.loginApproval),{flag:'wx',mode:0o600,flush:true});
+          await saving;
+          if(stopping)return;
+          send({type:'loginEnabled'});
+        }
         state('reconnecting');
         const publish=()=>send({type:'coreCandidate',value:coreCandidate.status()});
         let viewBusy=false;
@@ -296,8 +349,8 @@ const input=createInterface({input:process.stdin,terminal:false});
 input.on('line',line=>{
   if(line.length>65536 || stopping) return;
   let msg;try{msg=JSON.parse(line);}catch{return;}
-  if(msg?.type==='start'||msg?.type==='owner-start') void start(msg);
-  else if(msg?.type==='stop') stop();
+  if(msg?.type==='start'||msg?.type==='owner-start'||msg?.type==='login-resume') void start(msg);
+  else if(msg?.type==='stop') void (msg.explicit===true?explicitStop():stop());
   else if(msg?.type==='approve' && pending && msg.id===pending.id) settle(msg.allow===true);
 });
 input.on('close',stop);

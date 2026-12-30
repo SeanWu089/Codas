@@ -21,6 +21,7 @@ class TestModel extends AgentModel {
     required String origin,
     required String root,
     required String pairing,
+    bool resume = false,
   }) async {
     running = true;
     endpoint = origin;

@@ -18,7 +18,7 @@ test('One-time Windows Owner consent is bound to an online until-revoked decisio
   await writeFile(join(tmp,'network-router','package.json'),'{"type":"module"}');
   const entry=join(tmp,'dce-owner-session.mjs');
   await copyFile(new URL('../dce-owner-session.mjs',import.meta.url),entry);
-  const {ownerSessionBytes,verifyWindowsOwnerSession}=await import(pathToFileURL(entry));
+  const {ownerSessionBytes,verifyWindowsOwnerSession,ownerLoginBytes,verifyLoginActivation,verifySavedLogin}=await import(pathToFileURL(entry));
   const keys=generateKeyPairSync('ed25519'),ownerPublicKey=keys.publicKey.export({type:'spki',format:'der'}).toString('base64url');
   const signBytes=(bytes,key=keys.privateKey)=>sign(null,bytes,key).toString('base64url');
   const net=newNetworkIdentity(),identity={networkId:net.networkId,ownerId:net.ownerId,nodeId:net.coreNodeId};
@@ -52,6 +52,25 @@ test('One-time Windows Owner consent is bound to an online until-revoked decisio
     await deny({proof:{...proof,extra:true}});
     await deny({roots:['C:\\Other']});
     await deny({selected:{pin,profile:{...profile,workspaceAuthorizationMode:undefined}}});
+  });
+  await t.test('login is a distinct decision, pinned to the account, grant and device',async()=>{
+    const account=nonce(),request={...proof.request,account,intent:'login-until-disabled-v1'};
+    const ticket={request,signature:signBytes(ownerLoginBytes(request))};
+    const args={proof:ticket,challenge,selected,roots,label,adapter,clock,account};
+    assert.ok(await verifyLoginActivation(args));
+    await assert.rejects(verifyLoginActivation({...args,challenge:nonce()}));
+    await assert.rejects(verifySavedLogin({...args,proof}));
+    await deny({proof:ticket});
+    time=signedAt+86400000;
+    await assert.rejects(verifyLoginActivation(args));
+    assert.ok(await verifySavedLogin({...args,challenge:undefined}));
+    for(const patch of [{account:nonce()},{label:'other'},{roots:['other']},
+      {adapter:{...adapter,latestDigest:async()=>nonce()}},
+      {proof:{...ticket,request:{...request,intent:'other'}}},
+      {proof:{...ticket,signature:proof.signature}}]){
+      await assert.rejects(verifySavedLogin({...args,...patch}));
+    }
+    online=false;await assert.rejects(verifySavedLogin(args));online=true;time=signedAt+10;
   });
   await t.test('only a fresh 90 s delivery window, including after a slow authority check',async()=>{
     await deny({proof:packet({notAfter:signedAt+90001})});
@@ -104,5 +123,5 @@ test('Owner session host consumes a single authenticated challenge and never res
   assert.notEqual(other.client.challenge,client.challenge);
   other.client.send(value);other.client.send({type:'stop'});
   for(let i=0;i<100&&!other.sent.length;i++)await sleep(20);
-  assert.deepEqual(other.sent,[{type:'stop'}]);assert.deepEqual(normal.sent,[]);
+  assert.deepEqual(other.sent,[{type:'stop',explicit:true}]);assert.deepEqual(normal.sent,[]);
 });

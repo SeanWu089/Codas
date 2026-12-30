@@ -49,7 +49,7 @@ export async function hostRuntime({worker,secret,ownerStart=false,clock=Date.now
     // Never replay approval prompts, commands, or responses to another renderer.
     if(controller)write(controller,{type:'event',value:msg});
   };
-  const stop=()=>{if(stopping||exited)return;stopping=true;worker.send({type:'stop'});};
+  const stop=(explicit=false)=>{if(stopping||exited)return;stopping=true;worker.send(explicit===true?{type:'stop',explicit:true}:{type:'stop'});};
   worker.onMessage(remember);
   const server=createServer(socket=>{
     if(sockets.size>=8){socket.destroy();return;}
@@ -81,9 +81,15 @@ export async function hostRuntime({worker,secret,ownerStart=false,clock=Date.now
         // and current online grant before opening a backend.
         const bound=challenge;challenge=undefined;started=true;
         worker.send({...value,hostChallenge:bound});
+      }else if(!ownerStart&&!started&&value.type==='login-resume'&&value.localConsent===undefined&&
+               value.dceStandalone===true&&value.authorizationMode==='session-v1'&&
+               value.workspaceToolProfile==='workspace-lite-v1'){
+        // The worker reads the signed decision itself, never from this socket.
+        started=true;worker.send({type:'login-resume',dceStandalone:true,
+          authorizationMode:'session-v1',workspaceToolProfile:'workspace-lite-v1'});
       }else if(!ownerStart&&value.type==='start'&&!started&&value.localConsent===true&&value.authorizationMode==='session-v1'){
         started=true;worker.send(value);
-      }else if(value.type==='stop')stop();
+      }else if(value.type==='stop')stop(true);
       else if(value.type==='approve'&&started&&typeof value.id==='string'&&typeof value.allow==='boolean')worker.send(value);
     },()=>socket.destroy());
   });

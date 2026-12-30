@@ -8,11 +8,7 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "resource.h"
 
-#if defined(CODAS_DCE_STANDALONE)
-#define CODAS_TRAY_NAME L"Codas DCE"
-#else
 #define CODAS_TRAY_NAME L"Codas"
-#endif
 
 namespace {
 constexpr UINT kTrayCallback = WM_APP + 0x51;

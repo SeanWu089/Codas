@@ -8,10 +8,10 @@ test('Windows Workspace Lite build, installer and published artifact share one v
   const [build,setup,workflow]=await Promise.all([
     read(root+'build-agent.ps1'),read(root+'CodasWindowsAgent.iss'),
     read('.github/workflows/windows-dce-workspace-tools.yml')]);
-  const version='0.2.0-dce-standalone.7';
-  const name='Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup';
+  const version='0.2.0-dce-standalone.8';
+  const name='Codas-Windows-DCE-0.2.0-standalone.8-x64-Setup';
   assert.ok(build.includes("if ($DceWorkspaceTools) { '"+version+"' }"));
-  assert.ok(build.includes('if ($DceWorkspaceTools) { 17 }'));
+  assert.ok(build.includes('if ($DceWorkspaceTools) { 18 }'));
   assert.ok(build.includes("'"+name+".exe'"));
   assert.ok(setup.includes('#define AppVersion "'+version+'"'));
   assert.ok(setup.includes('#define OutputName "'+name+'"'));

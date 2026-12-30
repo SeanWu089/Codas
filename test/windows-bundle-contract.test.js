@@ -12,7 +12,7 @@ test("Windows package includes an independent Router and offline setup option", 
   assert.match(packageScript, /src\/\*\.js/);
   assert.match(packageScript, /runtime\/start-router\.ps1/);
   assert.match(installer, /\[switch\]\$SkipEnrollment/);
-  assert.match(installer, /Connect to another Router now/);
+  assert.match(installer, /Connect to another Codas host now/);
   assert.match(installer, /127\.0\.0\.1:17676/);
   assert.match(installer, /_codassol\/peer\/info/);
   assert.match(installer, /\(\[string\]\$prefill\)\.Trim\(\)/,
@@ -63,9 +63,36 @@ test('DCE build, installer and renderer agree on the isolated channel',async()=>
   assert.ok(pack.includes('--dart-define=CODAS_DCE_STANDALONE=true'));
   assert.ok(cmake.includes(Buffer.from('CODAS_DCE_STANDALONE=true').toString('base64')));
   assert.ok(cmake.includes('PRIVATE CODAS_DCE_STANDALONE=1'));
-  for(const file of [main,tray])assert.ok(file.includes('#if defined(CODAS_DCE_STANDALONE)'));
+  assert.ok(main.includes('#if defined(CODAS_DCE_STANDALONE)'));
+  assert.match(tray, /#define CODAS_TRAY_NAME L"Codas"/);
+  assert.ok(tray.includes('wcscpy_s(data.szTip, CODAS_TRAY_NAME)'));
   assert.ok(pack.includes('DCE renderer identity mismatch'));
   assert.ok(main.includes('CodasWindowsDce-UI-v1')&&installer.includes('CodasWindowsDce-UI-v1'));
   assert.ok(pack.includes('backendPort = $(if ($DceStandalone) { 29776 } else { 29676 })'));
   for(const mode of ['attach','start','stop'])assert.ok(renderer.includes("'"+mode+"', _runtimeChannel"));
+});
+
+test('Codas displays one name while preserving standalone activation and shortcuts', async () => {
+  const read = path => readFile('clients/windows/windows/' + path, 'utf8');
+  const main = await read('runner/main.cpp');
+  const installer = await read('packaging/CodasWindowsAgent.iss');
+  const resources = await read('runner/Runner.rc');
+  const primary = main.indexOf('FindWindowW(L"CODAS_WINDOWS_AGENT_WINDOW", window_title)');
+  const fallback = main.indexOf('FindWindowW(L"CODAS_WINDOWS_AGENT_WINDOW", L"Codas DCE")');
+  assert.match(main, /CodasWindowsDce-UI-v1";\s+constexpr auto window_title = L"Codas";/);
+  assert.ok(primary > main.indexOf('mutex_status == ERROR_ALREADY_EXISTS'));
+  assert.ok(primary < fallback && fallback < main.indexOf('PostMessageW(existing, kCodasActivateExisting'));
+  assert.match(resources, /VALUE "ProductName", "Codas"/);
+  assert.match(resources, /VALUE "OriginalFilename", "CodasWindowsAgent.exe"/);
+  const standalone = installer.split('#elif defined NetworkOnboardingPreview')[0];
+  for (const item of ['AppName "Codas"', 'ShortcutName "Codas"', 'AppFolder "CodasWindowsDce"',
+    'AppIdentity "9CEBC9D8-304B-4E56-A4A0-43B9FBF25A7A"']) {
+    assert.ok(standalone.includes(item), item);
+  }
+  assert.ok(installer.includes("not FileExists(AddBackslash(Folder) + 'Codas.lnk')"));
+  assert.ok(installer.includes("not FileExists(AddBackslash(Folder) + 'Codas DCE.lnk')"));
+  assert.equal((installer.match(/Check: CodasLinkAvailable/g) || []).length, 3);
+  const workflow = await readFile('.github/workflows/windows-dce-workspace-tools.yml', 'utf8');
+  assert.equal((workflow.match(/repository: SeanWu089\/Codas$/gm) || []).length, 2);
+  assert.ok(!workflow.includes('SeanWu089/Codas-Router'));
 });

@@ -1,7 +1,7 @@
 name: Windows DCE Workspace Lite candidate
 on:
   push:
-    branches: [review/windows-dce-standalone-7-20261229]
+    branches: [review/windows-dce-standalone-8-20261230]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       # Only the pinned upstream dependencies are shipped, not the legacy router.
       - uses: actions/checkout@v7.0.1
         with:
-          repository: SeanWu089/Codas-Router
+          repository: SeanWu089/Codas
           ref: a9c8e888b3c82491e892b7d428f05660ae4717e4
           fetch-depth: 0
           persist-credentials: false
@@ -73,14 +73,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/checkout@v7.0.1
         with:
-          repository: SeanWu089/Codas-Router
+          repository: SeanWu089/Codas
           ref: 29002b7f2cb2dcdc4cb9b5c4fbc7a1664b275930
           path: router-contract-source
           persist-credentials: false
-      - name: Verify pinned Router checkout
+      - name: Verify pinned Codas checkout
         shell: pwsh
         run: |
-          if ((git -C router-contract-source rev-parse HEAD) -ne '29002b7f2cb2dcdc4cb9b5c4fbc7a1664b275930') { throw 'Router source mismatch' }
+          if ((git -C router-contract-source rev-parse HEAD) -ne '29002b7f2cb2dcdc4cb9b5c4fbc7a1664b275930') { throw 'Codas source mismatch' }
           "CODAS_ROUTER_TEST_SOURCE=$((Resolve-Path router-contract-source).Path)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify public source snapshot
         shell: pwsh
@@ -286,16 +286,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Full candidate build failed' }
           $bundle = 'build/windows/x64/runner/Release/runtime'
           $manifest = Get-Content -Raw "$bundle/release-manifest.json" | ConvertFrom-Json
-          if ($manifest.version -ne '0.2.0-dce-standalone.7' -or !$manifest.dceStandalone -or !$manifest.workspaceToolsSupported -or !$manifest.devspaceBundled) { throw 'Incomplete runtime manifest' }
-          foreach ($name in @('node.exe','desktop-runtime-bridge.mjs','dce-workspace-grant-import.mjs','dce-gateway-clock.mjs','dce-workspace-access.mjs','dce-owner-session.mjs','network-router/src/tpn-broker.js','network-router/src/tpn-target.js','network-router/src/dce-wss-member.js','network-router/src/dce-workspace-tools.js','network-router/src/dce-workspace-tool-policy.js','devspace/node_modules/@waishnav/devspace/dist/cli.js')) {
+          if ($manifest.version -ne '0.2.0-dce-standalone.8' -or !$manifest.dceStandalone -or !$manifest.workspaceToolsSupported -or !$manifest.devspaceBundled) { throw 'Incomplete runtime manifest' }
+          foreach ($name in @('node.exe','desktop-runtime-bridge.mjs','dce-workspace-grant-import.mjs','dce-gateway-clock.mjs','dce-workspace-access.mjs','dce-owner-session.mjs','dce-device-request.mjs','network-router/src/tpn-broker.js','network-router/src/tpn-target.js','network-router/src/dce-wss-member.js','network-router/src/dce-workspace-tools.js','network-router/src/dce-workspace-tool-policy.js','devspace/node_modules/@waishnav/devspace/dist/cli.js')) {
             if (!(Test-Path (Join-Path $bundle $name))) { throw "Missing $name" }
           }
+          # Exercise a clean user profile, without an old agent or a network.
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'Codas clean user'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'Local'
+          $desktop = Join-Path $env:USERPROFILE 'Desktop'
+          New-Item -ItemType Directory -Path $desktop,$env:LOCALAPPDATA -ErrorAction Stop | Out-Null
+          foreach ($i in 1,2) {
+            & "$bundle/node.exe" "$bundle/dce-device-request.mjs" create-local-request
+            if ($LASTEXITCODE -ne 0) { throw 'Fresh pairing request failed' }
+            $data = Get-Content -LiteralPath "$desktop/Codas-device-request.json" -Raw | ConvertFrom-Json
+            if ($data.privateKey -or $data.authToken -or $data.memberToken -or !$data.nodeId -or $data.roots[0] -ne $desktop) { throw 'Unsafe request' }
+            if ($i -eq 2 -and $data.nodeId -ne $first) { throw 'Unstable identity' }
+            $first = $data.nodeId
+          }
+          if (Test-Path "$env:LOCALAPPDATA/CodasWindowsDceRuntime") { throw 'Pairing opened access' }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: Codas-Windows-DCE-Workspace-Lite-Setup
           path: |
-            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup.exe
-            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup.exe.sha256
+            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.8-x64-Setup.exe
+            clients/windows/dist/Codas-Windows-DCE-0.2.0-standalone.8-x64-Setup.exe.sha256
           if-no-files-found: error
       - name: Build independent debug renderer; preserve the Release runtime
         shell: pwsh

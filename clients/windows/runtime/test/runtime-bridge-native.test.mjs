@@ -15,7 +15,7 @@ for(const dce of [false,true])test('Windows detached host survives renderer chan
   await writeFile(path.join(bin,'release-manifest.json'),JSON.stringify({dceStandalone:dce,backendPort:dce?29776:29676}));
   const record=path.join(data,dce?'CodasWindowsDceRuntime':'CodasWindowsRuntime','network-v2','session.json');
   for(const name of ['desktop-runtime-bridge.mjs','runtime-session.mjs','network-state-acl.mjs'])await copyFile(path.join(runtime,name),path.join(bin,name));
-  await writeFile(path.join(bin,'desktop-worker.mjs'),`import {createInterface} from 'node:readline';let active=false;const send=v=>console.log(JSON.stringify(v));const r=createInterface({input:process.stdin});r.on('line',line=>{const m=JSON.parse(line);if((m.type==='start'||(m.type==='owner-start'&&m.hostChallenge===m.ownerSession?.request?.challenge&&m.localConsent===undefined))&&!active){active=true;send({type:'state',value:'reconnecting'});}if(m.type==='stop')process.exit(0);});r.on('close',()=>process.exit(3));setInterval(()=>{if(active)send({type:'coreCandidate',value:{mode:'dce',coreEpoch:17,coreRole:'core',coreRunning:true,candidateRunning:true,executionEnabled:true,fixtureWorkerPid:process.pid}});},250);`);
+  await writeFile(path.join(bin,'desktop-worker.mjs'),`import {createInterface} from 'node:readline';let active=false;const send=v=>console.log(JSON.stringify(v));const r=createInterface({input:process.stdin});r.on('line',line=>{const m=JSON.parse(line);if((m.type==='start'||(m.type==='login-resume'&&!m.localConsent&&!m.ownerSession&&!m.endpoint)||(m.type==='owner-start'&&m.hostChallenge===m.ownerSession?.request?.challenge&&m.localConsent===undefined))&&!active){active=true;send({type:'state',value:'reconnecting'});}if(m.type==='stop')process.exit(0);});r.on('close',()=>process.exit(3));setInterval(()=>{if(active)send({type:'coreCandidate',value:{mode:'dce',coreEpoch:17,coreRole:'core',coreRunning:true,candidateRunning:true,executionEnabled:true,fixtureWorkerPid:process.pid}});},250);`);
   const env={...process.env};for(const key of Object.keys(env))if(key.toLowerCase()==='localappdata')delete env[key];env.LOCALAPPDATA=data;const clients=[];
   function launch(mode){const child=spawn(process.execPath,[path.join(bin,'desktop-runtime-bridge.mjs'),mode,dce?'dce':'agent'],{env,cwd:bin,windowsHide:true,stdio:['pipe','pipe','pipe']});const events=[];let stderr='';child.stderr.on('data',b=>stderr+=b.toString());child.stdin.on('error',()=>{});createInterface({input:child.stdout}).on('line',line=>events.push(JSON.parse(line)));const done=new Promise(resolve=>child.once('exit',code=>resolve(code)));const c={child,events,done,send:v=>child.stdin.write(JSON.stringify(v)+'\n'),get stderr(){return stderr;}};clients.push(c);return c;}
   async function stopFixture(){const c=launch('attach');await eventually(()=>c.events.some(e=>e.type==='runtimeAttached'),15000);c.send({type:'stop'});await c.done;}
@@ -46,4 +46,17 @@ for(const dce of [false,true])test('Windows detached host survives renderer chan
   assert.equal(live.started,true);assert.equal(live.challenge,undefined);
   renderer.send({type:'stop'});assert.equal(await renderer.done,0);
   await eventually(async()=>!(await stat(record).then(()=>true,()=>false)));
+  // Simulate abrupt Windows shutdown and a signed-login request. The
+  // synthetic worker rejects any credentials injected by the renderer.
+  await writeFile(record,JSON.stringify({version:1,pid:2147483646,port:31003,secret:'1'.repeat(64)}),{flag:'wx'});
+  const login=launch('start');
+  login.send({type:'login-resume',authorizationMode:'session-v1',dceStandalone:true,
+    workspaceToolProfile:'workspace-lite-v1',endpoint:'forged',ownerSession:{}});
+  await eventually(()=>login.events.some(e=>e.type==='coreCandidate'),60000);
+  login.send({type:'stop'});assert.equal(await login.done,0);
+  await eventually(async()=>!(await stat(record).then(()=>true,()=>false)));
+  const consent=path.join(path.dirname(record),'owner-login.json');
+  await writeFile(consent,'{}',{flag:'wx'});
+  assert.equal(await launch('stop').done,0);
+  assert.equal(await stat(consent).then(()=>true,()=>false),false);
 });

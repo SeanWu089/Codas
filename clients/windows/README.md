@@ -1,4 +1,15 @@
-# Codas for Windows — RC8 candidate
+# Codas on Windows
+
+The current standalone build keeps its original app ID, runtime, and session
+mutex. Its window, tray, and installer display **Codas**. Existing desktop
+shortcuts stay in place. A new shortcut is offered only when both the new
+and previous filenames are free. Use the dedicated Start menu folder to
+distinguish the standalone build from a side-by-side legacy installation.
+
+See [the standalone setup notes](windows/packaging/README-DCE.txt) for
+access and upgrade steps.
+
+## Earlier RC8 candidate
 
 Enter the trusted HTTPS Core origin, its pairing code and an authorized workspace. The access switch starts off. Existing paired RC7 profiles retain their original origin and credentials. A separate explicit re-enrollment workflow is required to move to another Core.
 

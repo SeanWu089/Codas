@@ -54,7 +54,7 @@ class CodasDesktop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Codas for Windows',
+    title: 'Codas',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
@@ -131,8 +131,8 @@ class _DesktopStatusState extends State<DesktopStatus>
 
   String get localDetail => switch (health) {
     LocalHealth.checking => '正在检查本机诊断接口',
-    LocalHealth.unavailable => '未检测到本机 Router（非必需）',
-    LocalHealth.routerOnly => '本机 Router 正常，后端未就绪',
+    LocalHealth.unavailable => '未检测到本机 Codas 服务（非必需）',
+    LocalHealth.routerOnly => '本机 Codas 服务正常，后端未就绪',
     LocalHealth.ready => '本地服务正常',
   };
 
@@ -186,7 +186,7 @@ class _DesktopStatusState extends State<DesktopStatus>
                         onPressed: () {
                           showAboutDialog(
                             context: context,
-                            applicationName: 'Codas for Windows',
+                            applicationName: 'Codas',
                             applicationVersion: '0.1.1 Desktop Preview',
                             children: const [
                               Text(
@@ -238,7 +238,7 @@ class _DesktopStatusState extends State<DesktopStatus>
                   const SizedBox(height: 10),
                   Text(localDetail),
                   const SizedBox(height: 10),
-                  _statusCard('本地 Router', '127.0.0.1:17676', routerReady),
+                  _statusCard('本机 Codas 服务', '127.0.0.1:17676', routerReady),
                   const SizedBox(height: 12),
                   _statusCard('本机后端', '仅反映本地诊断接口', ready),
                   const SizedBox(height: 18),

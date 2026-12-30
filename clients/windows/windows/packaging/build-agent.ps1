@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'flutter analyze failed' }
     & $flutter test
     if ($LASTEXITCODE -ne 0) { throw 'flutter test failed' }
-    $buildNumber = if ($DceWorkspaceTools) { 17 } elseif ($DceStandalone) { 14 } elseif ($DceAcceptanceBundle) { 11 } elseif ($NetworkOnboardingPreview) { 9 } else { 10 }
+    $buildNumber = if ($DceWorkspaceTools) { 18 } elseif ($DceStandalone) { 14 } elseif ($DceAcceptanceBundle) { 11 } elseif ($NetworkOnboardingPreview) { 9 } else { 10 }
     $previewArgs = if ($DceStandalone) { @('--dart-define=CODAS_DCE_STANDALONE=true') } elseif ($NetworkOnboardingPreview) { @('--dart-define=CODAS_NETWORK_ONBOARDING=true') } else { @() }
     if ($DceWorkspaceTools) { $previewArgs = @($previewArgs) + @('--dart-define=CODAS_DCE_WORKSPACE_TOOLS=true') }
     $mode = if ($HotRestartBundle) { "debug" } else { "release" }
@@ -26,7 +26,9 @@ try {
     if ($DceStandalone) {
         $renderer = Join-Path $release 'CodasWindowsAgent.exe'
         $strings = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($renderer))
-        if (!$strings.Contains('CodasWindowsDce-UI-v1') -or !$strings.Contains('Codas DCE') -or $strings.Contains('CodasWindowsAgent-UI-v1')) {
+        if (!$strings.Contains('CodasWindowsDce-UI-v1') -or !$strings.Contains('Codas DCE') -or
+            !$strings.Contains('Codas' + [char]0) -or $strings.Contains('CodasWindowsAgent-UI-v1') -or
+            $strings.Contains('CodasWindowsNetworkPreview-UI-v1')) {
             throw 'DCE renderer identity mismatch. Refusing to package.'
         }
     }
@@ -109,7 +111,7 @@ try {
         } finally { Pop-Location }
         & $node (Join-Path $repo 'scripts\windows\stage-network-router.mjs') (Join-Path $runtime 'network-router')
         if ($LASTEXITCODE -ne 0) { throw 'Network Router staging failed' }
-        foreach ($file in @('network-onboarding-worker.mjs','network-state-acl.mjs','dce-provisioning-import.mjs','dce-select-existing.mjs','dce-workspace-grant-import.mjs','dce-workspace-access.mjs','dce-gateway-clock.mjs','dce-owner-session.mjs')) {
+        foreach ($file in @('network-onboarding-worker.mjs','network-state-acl.mjs','dce-provisioning-import.mjs','dce-select-existing.mjs','dce-workspace-grant-import.mjs','dce-workspace-access.mjs','dce-gateway-clock.mjs','dce-owner-session.mjs','dce-device-request.mjs')) {
             Copy-Item (Join-Path $root "runtime\$file") $runtime
         }
         Push-Location $repo
@@ -131,7 +133,7 @@ try {
         throw 'Disallowed runtime state in package'
     }
     $manifest = [ordered]@{
-        version = $(if ($DceWorkspaceTools) { '0.2.0-dce-standalone.7' } elseif ($DceStandalone) { '0.2.0-dce-standalone.1' } elseif ($DceAcceptanceBundle) { '0.2.0-dce-preview.1' } elseif ($NetworkOnboardingPreview) { '0.2.0-network-preview.1' } else { '0.2.0-rc.9' })
+        version = $(if ($DceWorkspaceTools) { '0.2.0-dce-standalone.8' } elseif ($DceStandalone) { '0.2.0-dce-standalone.1' } elseif ($DceAcceptanceBundle) { '0.2.0-dce-preview.1' } elseif ($NetworkOnboardingPreview) { '0.2.0-network-preview.1' } else { '0.2.0-rc.9' })
         dceStandalone = [bool]$DceStandalone
         workspaceToolsSupported = [bool]$DceWorkspaceTools
         runtimeLifecycle = 'independent per-user host; identical in Standard and Debug'
@@ -176,7 +178,7 @@ try {
     if ($DceWorkspaceTools -and $env:CODAS_SHORT_STAGE) { $compilerArgs = @($compilerArgs) + @("/DCodasStage=$release") }
     & $compiler @compilerArgs (Join-Path $PSScriptRoot 'CodasWindowsAgent.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-    $installerName = if ($DceWorkspaceTools) { 'Codas-Windows-DCE-0.2.0-standalone.7-x64-Setup.exe' } elseif ($DceStandalone) { 'Codas-Windows-DCE-0.2.0-standalone.1-x64-Setup.exe' } elseif ($NetworkOnboardingPreview) { 'Codas-Windows-Network-0.2.0-preview.1-x64-Setup.exe' } else { 'Codas-Windows-Agent-0.2.0-rc.9-x64-Setup.exe' }
+    $installerName = if ($DceWorkspaceTools) { 'Codas-Windows-DCE-0.2.0-standalone.8-x64-Setup.exe' } elseif ($DceStandalone) { 'Codas-Windows-DCE-0.2.0-standalone.1-x64-Setup.exe' } elseif ($NetworkOnboardingPreview) { 'Codas-Windows-Network-0.2.0-preview.1-x64-Setup.exe' } else { 'Codas-Windows-Agent-0.2.0-rc.9-x64-Setup.exe' }
     $installer = Join-Path $root ('dist\'+$installerName)
     if (-not (Test-Path $installer)) { throw 'Installer output missing' }
     $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -1,25 +1,27 @@
-Codas DCE for Windows — internal preview
+Codas for Windows — standalone preview
 
-This x64 package includes the Flutter UI, detached runtime, Node, DCE Router,
+This x64 package includes the Flutter UI, detached runtime, Node, the routing service,
 signed membership and election components, WSS transport, and DevSpace.
 It is independent of the development environment and does not need a separate
 Node, Flutter, Git or DevSpace installation.
 
-This migration candidate adopts an explicitly selected existing owner-approved
-DCE identity. It does not create a network or fall back to legacy SSE. The
-original keys, signed membership and observation floor remain local and intact.
-Fresh-device onboarding is not yet implemented by this candidate.
+For a new PC, choose Create pairing request in the app. Confirm locally
+before sending Codas-device-request.json privately to your network owner.
+It contains public enrollment data including the PC name and Desktop path.
+Owner review, gateway registration, signed membership import and workspace
+approval are separate operator steps. Setup grants no access by itself.
+Do not copy keys or an existing device profile from another PC.
 
-The legacy Agent uses loopback 29676. DCE uses 29776, a separate tray icon,
-private session record and backend state. Only one process may own the selected
-DCE identity. Stop an earlier DCE instance before upgrading it. Keep the legacy
-Agent running. Access requires a current workspace authorization and an
-explicit start for this session. With Owner V2 the owner can revoke access.
-A remote start needs a fresh, single-use confirmation signed by the owner
-for this device and these exact roots. Stopping access requires a new start.
-No automatic launch, service termination, credential copying or permission
-expansion is performed by Setup. The local access grant and existing workspace
-boundaries still apply. The workspace is not an operating-system sandbox.
+Select Open Codas when I sign in to launch the visible app for this user.
+Existing one-session approvals still expire on exit. Only a separate signed
+Owner V2 login decision for this Windows account and Desktop can restore
+access. Each login requires a successful online check. Turning access off
+removes that decision, including while offline. Disable Codas in Windows
+Startup Apps to stop launching the UI. Uninstall removes login consent.
+Authorized clients can edit Desktop and run programs as this user. The
+workspace is not a sandbox. Revoke access via Owner V2 or turn it off here.
+DCE uses loopback 29776, separate from the legacy Agent on 29676.
+Stop an active DCE instance before upgrading. Do not stop the legacy agent.
 
 On the updated DCE gateway, requests to a busy desktop wait in order for up
 to 15 seconds before dispatch. DCE_TARGET_BUSY means this request was not

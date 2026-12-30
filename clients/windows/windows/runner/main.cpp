@@ -9,7 +9,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // One instance per Windows logon session. A second launch only opens the UI.
 #if defined(CODAS_DCE_STANDALONE)
   constexpr auto mutex_name = L"Local\\CodasWindowsDce-UI-v1";
-  constexpr auto window_title = L"Codas DCE";
+  constexpr auto window_title = L"Codas";
 #elif FLUTTER_VERSION_BUILD == 9
   constexpr auto mutex_name = L"Local\\CodasWindowsNetworkPreview-UI-v1";
   constexpr auto window_title = L"Codas Network Preview";
@@ -23,6 +23,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (mutex_status == ERROR_ALREADY_EXISTS) {
     for (int i = 0; i < 20; ++i) {
       HWND existing = FindWindowW(L"CODAS_WINDOWS_AGENT_WINDOW", window_title);
+#if defined(CODAS_DCE_STANDALONE)
+      // A second launch may encounter a still-running pre-rename renderer.
+      if (!existing) {
+        existing = FindWindowW(L"CODAS_WINDOWS_AGENT_WINDOW", L"Codas DCE");
+      }
+#endif
       if (existing) {
         PostMessageW(existing, kCodasActivateExisting, 0, 0);
         break;

@@ -11,10 +11,22 @@ export function ownerSessionBytes(request) {
   return Buffer.from(JSON.stringify(['codas-windows-owner-session-v1',...keys.map(k=>request[k])]));
 }
 
-export async function verifyWindowsOwnerSession({proof,challenge,selected,roots,label,adapter,clock}) {
+// A separate signed intent permits login recovery. The activation deadline
+// only bounds first delivery to a fresh host. A one-shot ticket cannot opt in.
+export function ownerLoginBytes(request) {
+  const fields=[...keys,'account','intent'];
+  if(!request||Object.keys(request).length!==fields.length||!fields.every(k=>Object.hasOwn(request,k))||
+     !digest(request.account)||request.intent!=='login-until-disabled-v1')fail();
+  return Buffer.from(JSON.stringify(['codas-windows-owner-login-v1',...fields.map(k=>request[k])]));
+}
+export const verifyWindowsOwnerSession=options=>verifyConsent(options,false,false);
+export const verifyLoginActivation=options=>verifyConsent(options,true,false);
+export const verifySavedLogin=options=>verifyConsent(options,true,true);
+async function verifyConsent({proof,challenge,selected,roots,label,adapter,clock,account},login,saved) {
   const {pin,profile}=selected;
   const r=proof?.request;
-  if(!digest(challenge)||r?.challenge!==challenge||
+  if(!digest(r?.challenge)||(!saved&&r.challenge!==challenge)||
+     (login&&(account!==r.account||roots?.length!==1))||
      profile.workspaceAuthorizationMode!=='owner-v2'||profile.transport!=='shared-wss-v1'||
      r.networkId!==pin.networkId||r.ownerId!==pin.ownerId||r.nodeId!==pin.nodeId||
      r.issuer!==pin.endpoint||r.platform!=='win32'||r.label!==label||
@@ -25,8 +37,8 @@ export async function verifyWindowsOwnerSession({proof,challenge,selected,roots,
      r.notAfter-r.signedAt!==90000||typeof proof.signature!=='string'||
      !/^[A-Za-z0-9_-]{86}$/.test(proof.signature)||Object.keys(proof).length!==2)fail();
   const key=createPublicKey({key:Buffer.from(profile.ownerPublicKey,'base64url'),format:'der',type:'spki'});
-  if(key.asymmetricKeyType!=='ed25519'||!verify(null,ownerSessionBytes(r),key,Buffer.from(proof.signature,'base64url')))fail();
-  const live=()=>{const time=clock.now();return clock.ready()&&Number.isSafeInteger(time)&&r.signedAt<=time&&time<r.notAfter;};
+  if(key.asymmetricKeyType!=='ed25519'||!verify(null,login?ownerLoginBytes(r):ownerSessionBytes(r),key,Buffer.from(proof.signature,'base64url')))fail();
+  const live=()=>{const time=clock.now();return clock.ready()&&Number.isSafeInteger(time)&&r.signedAt<=time&&(saved||time<r.notAfter);};
   if(!live())fail();
   const {currentOwnerAuthorization,OWNER_GRANT_UNTIL_REVOKED}=await import('./network-router/src/dce-owner-authorization.js');
   const grant=await currentOwnerAuthorization({identity:pin,issuer:pin.endpoint,platform:'win32',ownerPublicKey:profile.ownerPublicKey,

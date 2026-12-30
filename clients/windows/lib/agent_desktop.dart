@@ -187,9 +187,39 @@ class AgentModel extends ChangeNotifier {
     if (!disposed) notifyListeners();
   }
 
+  bool loginApproved = false;
+  File get _loginFile => File(
+    '${Platform.environment['LOCALAPPDATA']}\\CodasWindowsDceRuntime\\network-v2\\owner-login.json',
+  );
+  Timer? _loginRetry;
+  int _loginAttempts = 0;
+  bool _resuming = false;
+
+  Future<void> _resumeLogin() async {
+    if (disposed ||
+        enabled ||
+        !loginApproved ||
+        !paired ||
+        !await _loginFile.exists()) {
+      return;
+    }
+    if (disposed || enabled || !loginApproved) return;
+    _loginAttempts++;
+    _resuming = true;
+    await start(origin: endpoint, root: workspace, pairing: '', resume: true);
+  }
+
   Future<void> _initialize() async {
     await _loadProfile();
     if (!Platform.isWindows || disposed || enabled) return;
+    if (_dceStandalone && _dceWorkspaceTools) {
+      loginApproved = await _loginFile.exists();
+      changed();
+      if (_atLogin && loginApproved && paired) {
+        await _resumeLogin();
+        return;
+      }
+    }
     await _attachRuntime();
   }
 
@@ -233,6 +263,40 @@ class AgentModel extends ChangeNotifier {
     final base = Platform.environment['LOCALAPPDATA'];
     if (base == null) return;
     try {
+      if (_dceStandalone && _dceWorkspaceTools) {
+        final pin = jsonDecode(
+          await File(
+            '$base\\CodasWindowsDceSelection\\network-v2\\selection.json',
+          ).readAsString(),
+        );
+        if (pin is! Map ||
+            pin['version'] != 1 ||
+            pin['folder'] is! String ||
+            !RegExp(r'^(CodasWindowsNetworkPreview|CodasDceBeta\d{8})$')
+                .hasMatch(pin['folder'])) {
+          return;
+        }
+        final selected = jsonDecode(
+          await File(
+            '$base\\${pin['folder']}\\network-v2\\dce-client.private.json',
+          ).readAsString(),
+        );
+        if (disposed ||
+            enabled ||
+            selected is! Map ||
+            selected['nodeId'] != pin['nodeId'] ||
+            selected['endpoint'] != pin['endpoint'] ||
+            selected['executionRoots'] is! List) {
+          return;
+        }
+        endpoint = validateCoordinatorOrigin(pin['endpoint'] as String);
+        workspace = (selected['executionRoots'] as List).cast<String>().join(
+          '\n',
+        );
+        paired = workspace.isNotEmpty;
+        changed();
+        return;
+      }
       final profile = jsonDecode(
         await File('$base\\CodasWindowsAgent\\state-v3\\profile.json')
             .readAsString(),
@@ -274,8 +338,13 @@ class AgentModel extends ChangeNotifier {
     required String origin,
     required String root,
     required String pairing,
+    bool resume = false,
   }) async {
     if (enabled || disposed) return;
+    if (!resume) {
+      _resuming = false;
+      _loginRetry?.cancel();
+    }
     final generation = ++_generation;
     _starting = true;
     phase = 'connecting';
@@ -322,11 +391,11 @@ class AgentModel extends ChangeNotifier {
       }
       _bindWorker(worker, generation);
       _send({
-        'type': 'start',
+        'type': resume ? 'login-resume' : 'start',
         'endpoint': origin,
         'workspace': root,
         'pairing': pairing,
-        'localConsent': true,
+        if (!resume) 'localConsent': true,
         'authorizationMode': 'session-v1',
         if (_dceStandalone) 'dceStandalone': true,
         if (_dceStandalone && _dceWorkspaceTools)
@@ -397,6 +466,12 @@ class AgentModel extends ChangeNotifier {
           }
           changed();
           if (_runtimeUnconfirmed) _scheduleReattach();
+          if (_resuming && loginApproved && code == 0 && _loginAttempts < 5) {
+            _loginRetry = Timer(
+              Duration(seconds: 5 * _loginAttempts),
+              () => unawaited(_resumeLogin()),
+            );
+          }
         }
       }),
     );
@@ -415,6 +490,7 @@ class AgentModel extends ChangeNotifier {
         if (message['stopping'] == true) phase = 'stopping';
         break;
       case 'coreCandidate':
+        _resuming = false;
         final value = message['value'];
         if (!enabled ||
             phase == 'off' ||
@@ -593,7 +669,9 @@ class AgentModel extends ChangeNotifier {
   }
 
   Future<void> stop() async {
-    if (!enabled) return;
+    if (!enabled && !loginApproved) return;
+    _resuming = false;
+    _loginRetry?.cancel();
     ++_generation;
     _reattachTimer?.cancel();
     _starting = false;
@@ -629,6 +707,10 @@ class AgentModel extends ChangeNotifier {
         ).timeout(const Duration(seconds: 25));
         if (result.exitCode != 0) throw StateError('STOP_NOT_VERIFIED');
       }
+      if (_dceStandalone && _dceWorkspaceTools && await _loginFile.exists()) {
+        throw StateError('STOP_NOT_VERIFIED');
+      }
+      loginApproved = false;
       _runtimeUnconfirmed = false;
       phase = 'off';
       error = '';
@@ -643,6 +725,7 @@ class AgentModel extends ChangeNotifier {
   @override
   void dispose() {
     disposed = true;
+    _loginRetry?.cancel();
     _reattachTimer?.cancel();
     _clearCandidate();
     _networkViewExpiry?.cancel();
@@ -686,7 +769,13 @@ Future<void> publishLocalDebugService() async {
   }
 }
 
-void main() {
+bool _atLogin = false;
+void main(List<String> args) {
+  _atLogin =
+      _dceStandalone &&
+      _dceWorkspaceTools &&
+      args.length == 1 &&
+      args.first == '--codas-login';
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const AgentDesktop());
   if (kDebugMode) unawaited(publishLocalDebugService());
@@ -698,7 +787,7 @@ class AgentDesktop extends StatelessWidget {
   final MethodChannel? trayChannel;
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Codas for Windows',
+    title: 'Codas',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
@@ -1101,7 +1190,61 @@ class _AgentPageState extends State<AgentPage>
     }
   }
 
+  Future<void> _requestDevice() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('创建本机配对申请？'),
+        content: const Text(
+          '将生成独立设备密钥，私钥仅保存在本机。桌面上的申请文件包含电脑名称、桌面路径和公开配对信息，仅交给你信任的网络所有者。申请不会开启访问。配对后，允许访问将使对方能读写桌面并以你的 Windows 账户运行脚本。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('创建申请'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    String result = '无法创建申请，请检查桌面路径和设备状态。';
+    try {
+      final dir = '${File(Platform.resolvedExecutable).parent.path}\\runtime';
+      final proc = await Process.run('$dir\\node.exe', [
+        '$dir\\dce-device-request.mjs',
+        'create-local-request',
+      ], workingDirectory: dir);
+      final code = proc.stdout.toString().trim();
+      if (proc.exitCode == 0 && RegExp(r'^[0-9a-f]{16}$').hasMatch(code)) {
+        result =
+            '请私下把桌面上的 Codas-device-request.json 交给网络所有者，并核对指纹 $code。完成接入后重新打开 Codas。';
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('本机配对'),
+        content: SelectableText(result),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _toggle(bool desired) async {
+    if (desired && _dceStandalone && _dceWorkspaceTools && !model.paired) {
+      await _requestDevice();
+      return;
+    }
     if (!desired) {
       await model.stop();
       return;
@@ -1292,7 +1435,9 @@ class _AgentPageState extends State<AgentPage>
     final enabled = model.enabled;
     final canToggle = !_toggleBusy && !_exitBusy && model.phase != 'stopping';
     final description = !enabled
-        ? '开启后连接 AI 助手'
+        ? (_dceStandalone && _dceWorkspaceTools && !model.paired
+              ? '创建本机配对申请'
+              : '开启后连接 AI 助手')
         : model.phase == 'stop_failed'
         ? '尚未确认停止，请重试关闭'
         : model.phase == 'stopping'
@@ -1463,6 +1608,13 @@ class _AgentPageState extends State<AgentPage>
           ),
           if (compact) const SizedBox(height: 18) else const Spacer(flex: 2),
           accessCard(),
+          if (model.loginApproved)
+            TextButton(
+              onPressed: !_toggleBusy && !_exitBusy
+                  ? () => toggle(false)
+                  : null,
+              child: const Text('已授权登录恢复 · 关闭访问并取消恢复'),
+            ),
           if (model.approval != null) ...[
             const SizedBox(height: 10),
             notice('有一项任务待确认', AgentPanelPage.authorization),
